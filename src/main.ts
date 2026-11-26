@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import './style.css';
 import { SplineTrack } from './track/SplineTrack.ts';
-import { buildTrackMesh } from './render/TrackMesh.ts';
+import { buildTrackMesh, type TrackVisual } from './render/TrackMesh.ts';
+import { TRACKS, trackById, type TrackDef } from './track/trackLayout.ts';
 import { createEnvironment } from './render/Environment.ts';
 import { RenderPipeline } from './render/RenderPipeline.ts';
 import { TrackInspector } from './ui/TrackInspector.ts';
@@ -19,6 +20,7 @@ import { NUM_INPUTS, NUM_RAYS, senseInto } from './ai/Sensors.ts';
 import { LiveEvolution, type GenerationStats } from './ai/LiveEvolution.ts';
 import { GhostView } from './render/GhostView.ts';
 import { AudioEngine } from './audio/AudioEngine.ts';
+import { PRETRAINED_BEST_LAPS } from './ai/pretrainedWeights.ts';
 import { CinematicCamera } from './render/CinematicCamera.ts';
 import { Tutorial } from './game/Tutorial.ts';
 import { MainMenu, PauseMenu, TutorialPanel, type MenuInfo, type MenuItemId } from './ui/Menus.ts';
@@ -29,13 +31,54 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.1, 4000);
 const pipeline = new RenderPipeline(app, scene, camera);
 
-// --- World
-const track = new SplineTrack(600);
-const trackVisual = buildTrackMesh(track);
-scene.add(trackVisual.group);
-const trackBox = new THREE.Box3().setFromObject(trackVisual.group);
-const center = trackBox.getCenter(new THREE.Vector3());
-const trackSpan = trackBox.getSize(new THREE.Vector3()).length();
+// --- Persistent settings / progress (localStorage, failure-tolerant)
+const store = {
+  get(key: string): string | null {
+    try {
+      return localStorage.getItem(`neurokart.${key}`);
+    } catch {
+      return null;
+    }
+  },
+  set(key: string, value: string): void {
+    try {
+      localStorage.setItem(`neurokart.${key}`, value);
+    } catch {
+      /* storage blocked: progress just isn't remembered */
+    }
+  },
+};
+
+// --- World (rebuilt when the track changes)
+let track!: SplineTrack;
+let trackVisual!: TrackVisual;
+const center = new THREE.Vector3();
+let trackSpan = 0;
+
+function disposeObject(root: THREE.Object3D): void {
+  root.traverse((o) => {
+    const m = o as THREE.Mesh;
+    m.geometry?.dispose();
+    const mats = Array.isArray(m.material) ? m.material : m.material ? [m.material] : [];
+    for (const mat of mats) {
+      for (const v of Object.values(mat)) if (v instanceof THREE.Texture) v.dispose();
+      mat.dispose();
+    }
+  });
+}
+function buildWorld(def: TrackDef): void {
+  if (trackVisual) {
+    scene.remove(trackVisual.group);
+    disposeObject(trackVisual.group);
+  }
+  track = new SplineTrack(600, def);
+  trackVisual = buildTrackMesh(track);
+  scene.add(trackVisual.group);
+  const box = new THREE.Box3().setFromObject(trackVisual.group);
+  box.getCenter(center);
+  trackSpan = box.getSize(new THREE.Vector3()).length();
+}
+buildWorld(trackById(store.get('track')));
 const env = createEnvironment(scene, center);
 const sparks = new SparkSystem(scene);
 
@@ -88,7 +131,7 @@ function focusRacer(): Racer {
 // --- UI
 const keyboard = new KeyboardInput();
 const input = createInput();
-const inspector = new TrackInspector(track, scene, camera, pipeline.renderer.domElement);
+let inspector = new TrackInspector(track, scene, camera, pipeline.renderer.domElement);
 
 function restartRace(): void {
   race.reset();
@@ -175,6 +218,7 @@ function toggleLearnCam(): void {
 
 // --- 1v1 online (PeerJS): each side simulates its own kart, streams it at 25 Hz
 const net = new Multiplayer();
+net.trackId = track.def.id;
 const remote = new RemoteKart();
 let mpOpen = false;
 let copied = false;
@@ -231,7 +275,13 @@ net.onStateChange = () => {
   refreshMP();
 };
 net.onMessage = (m) => {
-  if (m.t === 'start') {
+  if (m.t === 'hello') {
+    // The host picks the circuit; the guest follows.
+    if (!net.isHost && m.track && m.track !== track.def.id) {
+      selectTrack(trackById(m.track), false);
+      hud.toast(trackById(m.track).name.toUpperCase());
+    }
+  } else if (m.t === 'start') {
     epoch = m.e;
     restartRace();
     mpOpen = false;
@@ -322,46 +372,85 @@ let paused = false;
 let learnFromMenu = false;
 let tutEvents = 0;
 let tutDoneSounded = false;
-const tutorial = new Tutorial(track.length);
+let tutorial = new Tutorial(track.length);
 const cine = new CinematicCamera(camera);
 const menu = new MainMenu();
 const pause = new PauseMenu();
 const tutPanel = new TutorialPanel();
 
-const store = {
-  get(key: string): string | null {
-    try {
-      return localStorage.getItem(`neurokart.${key}`);
-    } catch {
-      return null;
-    }
-  },
-  set(key: string, value: string): void {
-    try {
-      localStorage.setItem(`neurokart.${key}`, value);
-    } catch {
-      /* storage blocked: progress just isn't remembered */
-    }
-  },
-};
-function menuInfo(): MenuInfo {
-  let pb = { race: 0, lap: 0 };
+function readPB(id: string): { race: number; lap: number } {
   try {
-    pb = { ...pb, ...JSON.parse(store.get('pb') ?? '{}') };
+    return { race: 0, lap: 0, ...JSON.parse(store.get(`pb.${id}`) ?? '{}') };
   } catch {
-    /* corrupt entry */
+    return { race: 0, lap: 0 };
   }
-  return { pbRace: pb.race, pbLap: pb.lap, tutorialDone: store.get('tutorial') === '1', muted: audio.muted };
+}
+/** SVG path of the current track seen from above, fitted into a 220×120 box. */
+function minimapPath(t: SplineTrack): { d: string; sx: number; sy: number } {
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (let i = 0; i < t.samples; i++) {
+    const x = t.pos[i * 3], z = t.pos[i * 3 + 2];
+    minX = Math.min(minX, x); maxX = Math.max(maxX, x); minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z);
+  }
+  const k = Math.min(204 / (maxX - minX), 104 / (maxZ - minZ));
+  const ox = (220 - (maxX - minX) * k) / 2, oy = (120 - (maxZ - minZ) * k) / 2;
+  const pt = (i: number) => `${(ox + (t.pos[i * 3] - minX) * k).toFixed(1)},${(oy + (t.pos[i * 3 + 2] - minZ) * k).toFixed(1)}`;
+  let d = `M${pt(0)}`;
+  for (let i = 4; i < t.samples; i += 4) d += `L${pt(i)}`;
+  return { d: d + 'Z', sx: ox + (t.pos[0] - minX) * k, sy: oy + (t.pos[2] - minZ) * k };
+}
+function menuInfo(): MenuInfo {
+  const def = track.def;
+  const pb = readPB(def.id);
+  const map = minimapPath(track);
+  return {
+    pbRace: pb.race,
+    pbLap: pb.lap,
+    tutorialDone: store.get('tutorial') === '1',
+    muted: audio.muted,
+    track: {
+      index: TRACKS.indexOf(def),
+      count: TRACKS.length,
+      name: def.name,
+      tagline: def.tagline,
+      difficulty: def.difficulty,
+      path: map.d,
+      start: [map.sx, map.sy],
+      rivalsBest: PRETRAINED_BEST_LAPS[def.id] ?? 0,
+    },
+  };
+}
+/** Switch circuits: rebuild the world, race, inspector and learning population. */
+function selectTrack(def: TrackDef, persist = true): void {
+  if (def.id === track.def.id) return;
+  if (persist) store.set('track', def.id);
+  buildWorld(def);
+  inspector.dispose(scene);
+  inspector = new TrackInspector(track, scene, camera, pipeline.renderer.domElement);
+  evo = null;
+  milestone = 0;
+  net.trackId = def.id;
+  buildRace(rosterKind === 'online' ? onlineRoster(net.isHost) : rosterKind === 'tutorial' ? TUTORIAL_ROSTER : DEFAULT_ROSTER, rosterKind);
+  if (mode === 'menu') {
+    race.autopilot = true;
+    race.reset();
+    race.skipCountdown();
+    cine.reset(race);
+    menu.show(menuInfo());
+  } else {
+    chase.snap(player.kart, player.kart.position);
+  }
 }
 function savePersonalBest(): void {
-  const info = menuInfo();
+  const prev = readPB(track.def.id);
+  const info = { pbRace: prev.race, pbLap: prev.lap };
   const raceT = player.finishTime;
   const lap = player.kart.lap.bestLapTime;
   const pb = {
     race: info.pbRace > 0 ? Math.min(info.pbRace, raceT) : raceT,
     lap: Number.isFinite(lap) ? (info.pbLap > 0 ? Math.min(info.pbLap, lap) : lap) : info.pbLap,
   };
-  store.set('pb', JSON.stringify(pb));
+  store.set(`pb.${track.def.id}`, JSON.stringify(pb));
   if (pb.race === raceT && raceT < (info.pbRace || Infinity)) hud.toast('NEW PERSONAL BEST');
 }
 
@@ -412,6 +501,7 @@ function startGrandPrix(brains: { top: Float32Array[]; label: string } | null = 
 function startTutorial(): void {
   leaveMenuTo('tutorial');
   buildRace(TUTORIAL_ROSTER, 'tutorial');
+  tutorial = new Tutorial(track.length);
   race.reset();
   race.skipCountdown();
   chase.snap(player.kart, player.kart.position);
@@ -435,6 +525,11 @@ function openLearnFromMenu(): void {
 }
 
 menu.onMove = () => audio.ui('move');
+menu.onTrack = (dir: number) => {
+  audio.ui('move');
+  const i = TRACKS.indexOf(track.def);
+  selectTrack(TRACKS[(i + dir + TRACKS.length) % TRACKS.length]);
+};
 menu.onMute = toggleMute;
 menu.isBlocked = () => hud.techOpen || mpOpen;
 menu.onSelect = (id: MenuItemId) => {

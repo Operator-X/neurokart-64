@@ -13,7 +13,7 @@ import type { DataConnection, Peer as PeerType } from 'peerjs';
 export type NetState = 'idle' | 'creating' | 'waiting' | 'joining' | 'connected' | 'error';
 
 export type NetMessage =
-  | { t: 'hello'; v: number }
+  | { t: 'hello'; v: number; track?: string }
   | { t: 'start'; e: number }
   | { t: 's'; d: number[] }
   | { t: 'ping'; ts: number }
@@ -43,6 +43,8 @@ export class Multiplayer {
   state: NetState = 'idle';
   code = '';
   isHost = false;
+  /** Circuit id announced in the hello (the host's choice wins). */
+  trackId = '';
   ping = 0;
   error = '';
   onMessage: (m: NetMessage) => void = () => {};
@@ -131,7 +133,7 @@ export class Multiplayer {
       if (this.conn !== c) return;
       this.lastHeard = performance.now();
       this.set('connected');
-      this.send({ t: 'hello', v: PROTOCOL });
+      this.send({ t: 'hello', v: PROTOCOL, track: this.trackId });
       this.pingTimer = window.setInterval(() => {
         // Heartbeat: pings flow even from a background tab, so silence = gone.
         if (performance.now() - this.lastHeard > 8000) this.dropped('Rival timed out');

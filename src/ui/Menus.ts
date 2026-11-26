@@ -1,6 +1,5 @@
 import { TUTORIAL_STEPS, type Tutorial } from '../game/Tutorial.ts';
 import { NUM_WEIGHTS } from '../ai/NeuralAgent.ts';
-import { PRETRAINED_BEST_LAP } from '../ai/pretrainedWeights.ts';
 import { fmtTime } from './TelemetryHUD.ts';
 
 /**
@@ -9,11 +8,24 @@ import { fmtTime } from './TelemetryHUD.ts';
  */
 export type MenuItemId = 'gp' | 'tutorial' | 'learn' | 'online' | 'tech';
 
+export interface MenuTrackInfo {
+  index: number;
+  count: number;
+  name: string;
+  tagline: string;
+  difficulty: number;
+  /** SVG path (220×120 viewBox) of the circuit from above. */
+  path: string;
+  start: [number, number];
+  rivalsBest: number;
+}
+
 export interface MenuInfo {
   pbRace: number;
   pbLap: number;
   tutorialDone: boolean;
   muted: boolean;
+  track: MenuTrackInfo;
 }
 
 interface Item {
@@ -21,6 +33,8 @@ interface Item {
   label: string;
   sub: string;
 }
+
+const DIFF = ['', 'EASY', 'MEDIUM', 'HARD'];
 
 const ITEMS: Item[] = [
   { id: 'gp', label: 'Grand Prix', sub: '3 laps vs 3 neural rivals' },
@@ -37,10 +51,10 @@ function card(id: MenuItemId, info: MenuInfo): string {
     `<dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`;
   switch (id) {
     case 'gp':
-      return `<p class="eyebrow">Race</p><h2>Grand Prix</h2>
-        <p>Three laps against <b>AXON</b>, <b>SYNAPSE</b> and <b>DENDRITE</b>: neural networks that learned this track by evolution, and discovered drifting on their own.</p>
+      return `<p class="eyebrow">Race · ${info.track.name}</p><h2>Grand Prix</h2>
+        <p>Three laps against <b>AXON</b>, <b>SYNAPSE</b> and <b>DENDRITE</b>: one neural network that learned to drive by evolution and discovered drifting on its own.</p>
         ${facts([
-          ['Rivals\' best lap', `${PRETRAINED_BEST_LAP.toFixed(2)} s`],
+          ['Rivals\' best lap', t(info.track.rivalsBest)],
           ['Your best race', t(info.pbRace)],
           ['Your best lap', t(info.pbLap)],
         ])}`;
@@ -100,10 +114,12 @@ export class MainMenu {
   onSelect: (id: MenuItemId) => void = () => {};
   onMove: () => void = () => {};
   onMute: () => void = () => {};
+  /** ← / → : previous / next circuit. */
+  onTrack: (dir: number) => void = () => {};
   /** Return true while another overlay (e.g. tech modal) owns the keyboard. */
   isBlocked: () => boolean = () => false;
   private selected = 0;
-  private info: MenuInfo = { pbRace: 0, pbLap: 0, tutorialDone: false, muted: false };
+  private info!: MenuInfo;
   private readonly list: HTMLUListElement;
   private readonly cardEl: HTMLElement;
   private readonly muteEl: HTMLButtonElement;
@@ -120,9 +136,21 @@ export class MainMenu {
           (it, i) =>
             `<li data-i="${i}"><span class="n">0${i + 1}</span><div><b>${it.label}</b><small>${it.sub}</small></div><em class="badge" data-badge="${it.id}"></em></li>`,
         ).join('')}</ul>
-        <div class="menu-foot"><span><kbd>↑</kbd> <kbd>↓</kbd> select · <kbd>Enter</kbd> go</span><button class="mute" data-el="mute"></button></div>
+        <div class="menu-foot"><span><kbd>↑</kbd> <kbd>↓</kbd> select · <kbd>←</kbd> <kbd>→</kbd> track · <kbd>Enter</kbd> go</span><button class="mute" data-el="mute"></button></div>
       </div>
-      <aside class="menu-card"></aside>
+      <div class="menu-right">
+        <section class="track-pick">
+          <header><span class="eyebrow" data-el="tpCount"></span><span class="diff" data-el="tpDiff"></span></header>
+          <div class="tp-row">
+            <button class="tp-arrow" data-dir="-1" aria-label="Previous track">◀</button>
+            <svg viewBox="0 0 220 120" class="tp-map" data-el="tpMap"></svg>
+            <button class="tp-arrow" data-dir="1" aria-label="Next track">▶</button>
+          </div>
+          <b class="tp-name" data-el="tpName"></b>
+          <small class="tp-tag" data-el="tpTag"></small>
+        </section>
+        <aside class="menu-card"></aside>
+      </div>
       <div class="live-chip"><i class="dot live"></i>LIVE · neural karts racing behind this menu</div>`;
     document.body.appendChild(this.root);
     this.list = this.root.querySelector('.menu-list')!;
@@ -138,12 +166,15 @@ export class MainMenu {
       if (li) this.onSelect(ITEMS[Number(li.dataset.i)].id);
     });
     this.muteEl.onclick = () => this.onMute();
+    this.root.querySelectorAll<HTMLButtonElement>('.tp-arrow').forEach((b) => (b.onclick = () => this.onTrack(Number(b.dataset.dir))));
     window.addEventListener('keydown', (e) => {
       if (!this.visible || this.isBlocked() || e.repeat) return;
       const k = navKey(e);
       if (k === 'up') this.select((this.selected + ITEMS.length - 1) % ITEMS.length);
       else if (k === 'down') this.select((this.selected + 1) % ITEMS.length);
       else if (k === 'go') this.onSelect(ITEMS[this.selected].id);
+      else if (e.code === 'ArrowLeft' || e.code === 'KeyA') this.onTrack(-1);
+      else if (e.code === 'ArrowRight' || e.code === 'KeyD') this.onTrack(1);
       else if (/^Digit[1-5]$/.test(e.code)) this.onSelect(ITEMS[Number(e.code.slice(5)) - 1].id);
       else return;
       e.preventDefault();
@@ -183,6 +214,13 @@ export class MainMenu {
     badge.textContent = this.info.tutorialDone ? '✓' : 'START HERE';
     badge.classList.toggle('done', this.info.tutorialDone);
     this.cardEl.innerHTML = card(ITEMS[this.selected].id, this.info) + '<p class="cta">Press <kbd>Enter</kbd> ▶</p>';
+    const tr = this.info.track;
+    const q = (n: string) => this.root.querySelector<HTMLElement>(`[data-el=${n}]`)!;
+    q('tpCount').textContent = `Track ${tr.index + 1} / ${tr.count}`;
+    q('tpDiff').innerHTML = `${'<i class="on"></i>'.repeat(tr.difficulty)}${'<i></i>'.repeat(3 - tr.difficulty)} ${DIFF[tr.difficulty]}`;
+    q('tpName').textContent = tr.name;
+    q('tpTag').textContent = tr.tagline;
+    q('tpMap').innerHTML = `<path d="${tr.path}" class="tp-road"/><path d="${tr.path}" class="tp-line"/><circle cx="${tr.start[0].toFixed(1)}" cy="${tr.start[1].toFixed(1)}" r="4" class="tp-start"/>`;
     this.setMuted(this.info.muted);
   }
 }

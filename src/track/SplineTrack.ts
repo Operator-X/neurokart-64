@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import {
   TRACK_BASE_HALF_WIDTH,
-  TRACK_CONTROL_POINTS,
+  TRACKS,
   TRACK_CORNER_WIDENING,
   TRACK_MAX_BANK,
+  type TrackDef,
 } from './trackLayout.ts';
 
 /**
@@ -99,10 +100,13 @@ export class SplineTrack {
   private readonly tmpA = new THREE.Vector3();
   private readonly tmpB = new THREE.Vector3();
 
-  constructor(samples = 600) {
+  readonly def: TrackDef;
+
+  constructor(samples = 600, def: TrackDef = TRACKS[0]) {
     this.samples = samples;
+    this.def = def;
     const raw = new THREE.CatmullRomCurve3(
-      TRACK_CONTROL_POINTS.map(([x, y, z]) => new THREE.Vector3(x, y, z)),
+      def.points.map(([x, y, z]) => new THREE.Vector3(x, y, z)),
       true,
       'centripetal',
     );

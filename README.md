@@ -4,7 +4,8 @@ A browser kart racer in which you race against neural-network AI rivals that you
 
 ## Features
 - **First-principles arcade physics**: a fixed 60 Hz step, hop-to-drift, three-stage mini-turbo charge, banked-track slope gravity and barrier restitution.
-- **Banked Catmull-Rom circuit**: Taubin-smoothed spline with arc-length frames. Kart-to-track projection is O(1) using a hint window and a spatial hash.
+- **Three circuits**: Neon Rainbow Circuit, Synapse Speedway (easy, fast) and Cortex Canyon (hard, technical). Each is validated automatically for corner radius, clearance between road sections, banking and gradient.
+- **Banked Catmull-Rom circuits**: Taubin-smoothed spline with arc-length frames. Kart-to-track projection is O(1) using a hint window and a spatial hash.
 - **Neural rivals**: each rival is a 7→10→3 tanh MLP fed by 5 lidar rays plus speed and yaw rate. The MLPs were trained offline by neuroevolution (GA with elitism, tournament selection, crossover and Gaussian mutation). The AI discovered hop-drifting on its own.
 - **Watch AI Learn**: the same GA runs live in the browser. 20 ghost karts per generation, elites carried over, sparkline of fitness, then race the generation you just evolved.
 - **1v1 online**: PeerJS/WebRTC room links. Each client is authoritative for its own kart, streams 25 Hz snapshots, and renders the rival 100 ms behind with interpolation.
@@ -13,6 +14,7 @@ A browser kart racer in which you race against neural-network AI rivals that you
 ## Controls
 | Key | Action |
 |---|---|
+| ← → (menu) | Change track |
 | ↑ / W | Accelerate |
 | ↓ / S | Brake / reverse |
 | ← → / A D | Steer |

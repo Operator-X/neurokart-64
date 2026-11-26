@@ -357,3 +357,22 @@ kbd {
   .menu { grid-template-columns: 1fr; align-content: center; background: rgba(6, 7, 13, 0.78); }
   .menu-card, .live-chip { display: none; }
 }
+
+/* Track picker (main menu, right column) */
+.menu-right { justify-self: end; align-self: end; display: grid; gap: 12px; width: min(380px, 100%); margin-bottom: 40px; }
+.menu-right .menu-card { justify-self: stretch; align-self: auto; width: auto; margin: 0; }
+.track-pick { padding: 14px 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+.track-pick header { display: flex; justify-content: space-between; align-items: center; }
+.track-pick .diff { font: 700 10px var(--mono); letter-spacing: 0.1em; color: var(--muted); }
+.track-pick .diff i { display: inline-block; width: 8px; height: 8px; margin-right: 3px; border-radius: 2px; background: rgba(255, 255, 255, 0.14); }
+.track-pick .diff i.on { background: var(--pink); box-shadow: 0 0 6px var(--pink); }
+.tp-row { display: flex; align-items: center; gap: 6px; margin: 6px 0; }
+.tp-arrow { cursor: pointer; flex: none; width: 30px; height: 30px; border: 1px solid var(--line); border-radius: 50%; background: none; color: var(--text); font-size: 12px; }
+.tp-arrow:hover { border-color: var(--cyan); color: var(--cyan); }
+.tp-map { flex: 1; height: 110px; }
+.tp-map .tp-road { fill: none; stroke: rgba(255, 43, 214, 0.25); stroke-width: 9; stroke-linejoin: round; }
+.tp-map .tp-line { fill: none; stroke: var(--cyan); stroke-width: 2.2; stroke-linejoin: round; filter: drop-shadow(0 0 4px rgba(0, 229, 255, 0.8)); }
+.tp-map .tp-start { fill: #fff; stroke: var(--pink); stroke-width: 2; }
+.track-pick .tp-name { display: block; font: 900 18px/1.2 var(--sans); }
+.track-pick .tp-tag { color: var(--muted); font-size: 12px; }
+@media (max-width: 860px) { .menu-right { display: none; } }

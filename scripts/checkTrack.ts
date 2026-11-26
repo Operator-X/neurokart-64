@@ -5,39 +5,47 @@
  */
 import * as THREE from 'three';
 import { SplineTrack, createProjection } from '../src/track/SplineTrack.ts';
+import { TRACKS } from '../src/track/trackLayout.ts';
 
-const track = new SplineTrack(600);
-const v = track.validate();
-console.log('Track validation');
-console.log(`  length           ${v.length.toFixed(1)} m`);
-console.log(`  min radius       ${v.minRadius.toFixed(1)} m  (t=${v.minRadiusT.toFixed(3)})`);
-console.log(`  max bank         ${v.maxBankDeg.toFixed(1)}°`);
-console.log(`  max grade        ${v.maxGradePct.toFixed(1)} %`);
-console.log(`  max frame twist  ${v.maxFrameTwistDeg.toFixed(2)}° / sample`);
-console.log(
-  `  min clearance    ${v.minClearance.toFixed(1)} m (need > ${v.requiredClearance.toFixed(1)})  at t=${v.minClearanceT.map((x) => x.toFixed(3)).join(' & ')}`,
-);
+let allOk = true;
+let track = new SplineTrack(600);
+for (const def of TRACKS) {
+  track = new SplineTrack(600, def);
+  const v = track.validate();
+  console.log(`Track validation: ${def.name}`);
+  console.log(`  length           ${v.length.toFixed(1)} m`);
+  console.log(`  min radius       ${v.minRadius.toFixed(1)} m  (t=${v.minRadiusT.toFixed(3)})`);
+  console.log(`  max bank         ${v.maxBankDeg.toFixed(1)}°`);
+  console.log(`  max grade        ${v.maxGradePct.toFixed(1)} %`);
+  console.log(`  max frame twist  ${v.maxFrameTwistDeg.toFixed(2)}° / sample`);
+  console.log(
+    `  min clearance    ${v.minClearance.toFixed(1)} m (need > ${v.requiredClearance.toFixed(1)})  at t=${v.minClearanceT.map((x) => x.toFixed(3)).join(' & ')}`,
+  );
 
-// Projection correctness: grid vs brute force on random on-track points.
-const proj = createProjection();
-const p = new THREE.Vector3();
-let mismatches = 0;
-let maxErr = 0;
-const trials = 5000;
-for (let k = 0; k < trials; k++) {
-  const t = Math.random();
-  const lat = (Math.random() * 2 - 1) * 11;
-  track.pointAt(t, lat, p, Math.random() * 2);
-  track.project(p, proj);
-  let dt = Math.abs(proj.t - t);
-  dt = Math.min(dt, 1 - dt);
-  maxErr = Math.max(maxErr, Math.abs(proj.lateral - lat));
-  if (dt * track.length > 1.5) mismatches++;
+  // Projection correctness: grid vs brute force on random on-track points.
+  const proj = createProjection();
+  const p = new THREE.Vector3();
+  let mismatches = 0;
+  let maxErr = 0;
+  const trials = 5000;
+  for (let k = 0; k < trials; k++) {
+    const t = Math.random();
+    const lat = (Math.random() * 2 - 1) * 11;
+    track.pointAt(t, lat, p, Math.random() * 2);
+    track.project(p, proj);
+    let dt = Math.abs(proj.t - t);
+    dt = Math.min(dt, 1 - dt);
+    maxErr = Math.max(maxErr, Math.abs(proj.lateral - lat));
+    if (dt * track.length > 1.5) mismatches++;
+  }
+  console.log(`  projection       ${trials - mismatches}/${trials} correct, max lateral err ${maxErr.toFixed(3)} m`);
+
+  const okT = v.ok && mismatches === 0;
+    allOk &&= okT;
+  console.log(okT ? '✅ Track OK\n' : '❌ Track FAILED checks\n');
+
 }
-console.log(`  projection       ${trials - mismatches}/${trials} correct, max lateral err ${maxErr.toFixed(3)} m`);
-
-const ok = v.ok && mismatches === 0;
-console.log(ok ? '\n✅ Track OK' : '\n❌ Track FAILED checks');
+const ok = allOk;
 
 if (process.argv.includes('--dump')) {
   const rows: string[] = [];

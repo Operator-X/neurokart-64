@@ -97,7 +97,6 @@ export class TrackInspector {
     scene.add(this.probe);
 
     this.validation = track.validate();
-    console.table(this.validation);
 
     // --- Overlay
     this.overlay = document.createElement('div');
@@ -133,6 +132,16 @@ export class TrackInspector {
           break;
       }
     });
+  }
+
+  /** Tear down (used when switching tracks). */
+  dispose(scene: THREE.Scene): void {
+    this.setActive(false);
+    this.controls.dispose();
+    scene.remove(this.frameHelpers, this.probe);
+    this.frameHelpers.geometry.dispose();
+    this.probe.geometry.dispose();
+    this.overlay.remove();
   }
 
   setActive(on: boolean): void {

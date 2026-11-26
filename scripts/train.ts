@@ -4,14 +4,16 @@
  *   node scripts/train.ts [--gens 150] [--pop 120] [--seed 7] [--finetune]
  *
  * Evolves the 7→10→3 MLP driver headlessly against the exact same physics and
- * track code the browser uses, then VERIFIES the champion (3 laps from every
- * grid slot, no stalls) before writing src/ai/pretrainedWeights.ts.
+ * track code the browser uses, on EVERY track in TRACKS (one generalist
+ * driver), then VERIFIES the champion (3 laps from every grid slot of every
+ * track, no stalls) before writing src/ai/pretrainedWeights.ts.
  * --finetune seeds the population from the current pretrained weights
  * (use after changing DEFAULT_TUNING).
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { SplineTrack } from '../src/track/SplineTrack.ts';
+import { TRACKS } from '../src/track/trackLayout.ts';
 import { KartPhysics } from '../src/physics/KartPhysics.ts';
 import { NeuralAgent, NUM_WEIGHTS } from '../src/ai/NeuralAgent.ts';
 import { Population } from '../src/ai/NeuroEvolution.ts';
@@ -26,16 +28,20 @@ const GENS = arg('gens', 150);
 const POP = arg('pop', 120);
 const SEED = arg('seed', 7);
 const FINETUNE = args.includes('--finetune');
-const OUT = path.resolve(import.meta.dirname, '../src/ai/pretrainedWeights.ts');
+const WEIGHTS = path.resolve(import.meta.dirname, '../src/ai/pretrainedWeights.ts');
+// --out lets you train into a scratch file and compare before replacing the shipped weights.
+const OUT = args.includes('--out') ? path.resolve(args[args.indexOf('--out') + 1]) : WEIGHTS;
 
-const track = new SplineTrack(600);
-const kart = new KartPhysics(track);
+const tracks = TRACKS.map((def) => new SplineTrack(600, def));
+const karts = tracks.map((t) => new KartPhysics(t));
 const agent = new NeuralAgent(new Float32Array(NUM_WEIGHTS));
+/** Episode time budget scales with track length (finish bonus stays comparable). */
+const budget = (t: SplineTrack, laps: number) => (laps * 35 * t.length) / 916;
 
 let seedGenome: number[] | undefined;
 if (FINETUNE) {
-  const src = fs.readFileSync(OUT, 'utf8');
-  const m = src.match(/\[([\s\S]*?)\]/);
+  const src = fs.readFileSync(WEIGHTS, 'utf8');
+  const m = src.match(/PRETRAINED_WEIGHTS[^=]*=\s*\[([\s\S]*?)\]/);
   if (m) seedGenome = m[1].split(',').map(Number).filter((x) => !Number.isNaN(x));
   console.log(`Fine-tuning from existing weights (${seedGenome?.length} params)`);
 }
@@ -46,19 +52,25 @@ const pop = new Population(
   seedGenome,
 );
 
-// Training curriculum: 2 laps from two different grid slots (left / right).
-const trainStarts = [gridSlot(track, 0), gridSlot(track, 3)];
+// Training curriculum: 2 laps from two different grid slots (left / right), on every track.
 const evalGenome = (g: Float32Array): { fit: number; r: EpisodeResult } => {
   let fit = 0;
+  let n = 0;
   let r!: EpisodeResult;
-  for (const s of trainStarts) {
-    r = runEpisode(track, g, { startT: s.t, lateral: s.lateral, laps: 2, maxTime: 70 }, kart, agent);
-    fit += r.fitness;
-  }
-  return { fit: fit / trainStarts.length, r };
+  tracks.forEach((track, ti) => {
+    for (const slot of [0, 3]) {
+      const s = gridSlot(track, slot);
+      const res = runEpisode(track, g, { startT: s.t, lateral: s.lateral, laps: 2, maxTime: budget(track, 2) }, karts[ti], agent);
+      // Normalise by track length so long tracks don't dominate the average.
+      fit += (res.fitness * 916) / track.length;
+      n++;
+      if (ti === 0 && slot === 0) r = res;
+    }
+  });
+  return { fit: fit / n, r };
 };
 
-console.log(`Training: pop ${POP}, ${GENS} generations, ${NUM_WEIGHTS} weights, seed ${SEED}`);
+console.log(`Training: pop ${POP}, ${GENS} generations, ${NUM_WEIGHTS} weights, seed ${SEED}, tracks ${TRACKS.map((t) => t.id).join('/')}`);
 const t0 = performance.now();
 for (let gen = 0; gen < GENS; gen++) {
   let best = -Infinity;
@@ -82,34 +94,42 @@ for (let gen = 0; gen < GENS; gen++) {
   pop.evolve();
 }
 
-// --- Verification: champion must complete 3 laps from all 4 grid slots.
+// --- Verification: champion must complete 3 laps from all 4 grid slots of every track.
 const champion = pop.bestGenome;
-console.log('\nVerifying champion (3 laps from each grid slot)…');
+console.log('\nVerifying champion (3 laps from each grid slot, every track)…');
 let ok = true;
-const allLaps: number[] = [];
-for (let slot = 0; slot < 4; slot++) {
-  const s = gridSlot(track, slot);
-  const r = runEpisode(track, champion, { startT: s.t, lateral: s.lateral, laps: 3, maxTime: 120 }, kart, agent);
-  const pass = r.laps >= 3 && !r.stalled;
-  ok &&= pass;
-  allLaps.push(...r.lapTimes);
-  console.log(
-    `  slot ${slot}: ${pass ? 'PASS' : 'FAIL'}  laps ${r.lapTimes.map((t) => t.toFixed(2)).join(' / ')}  ` +
-      `hits ${r.wallHits}  mini-turbos ${r.boosts}`,
-  );
-}
+const bestLaps: Record<string, number> = {};
+tracks.forEach((track, ti) => {
+  const laps: number[] = [];
+  for (let slot = 0; slot < 4; slot++) {
+    const s = gridSlot(track, slot);
+    const r = runEpisode(track, champion, { startT: s.t, lateral: s.lateral, laps: 3, maxTime: budget(track, 3) * 1.6 }, karts[ti], agent);
+    const pass = r.laps >= 3 && !r.stalled;
+    ok &&= pass;
+    laps.push(...r.lapTimes);
+    console.log(
+      `  ${track.def.id.padEnd(9)} slot ${slot}: ${pass ? 'PASS' : 'FAIL'}  laps ${r.lapTimes.map((t) => t.toFixed(2)).join(' / ')}  ` +
+        `hits ${r.wallHits}  mini-turbos ${r.boosts}`,
+    );
+  }
+  bestLaps[track.def.id] = Math.min(...laps);
+});
 if (!ok) {
   console.error('\n❌ Champion failed verification — weights NOT written. Try more --gens or another --seed.');
   process.exit(1);
 }
-const best = Math.min(...allLaps);
+const best = bestLaps[TRACKS[0].id];
 const file = `/**
- * Pre-trained policy weights for the 7→10→3 MLP driver.
+ * Pre-trained policy weights for the 7→10→3 MLP driver (one generalist for all tracks).
  * AUTO-GENERATED by scripts/train.ts — do not edit by hand.
- * Verified: 3 clean laps from all 4 grid slots. Best lap ${best.toFixed(2)} s.
- * Generated ${new Date().toISOString()} (pop ${POP}, ${GENS} gens, seed ${SEED}).
+ * Verified: 3 laps from all 4 grid slots on every track. Best laps ${JSON.stringify(bestLaps)}.
+ * Generated ${new Date().toISOString()} (pop ${POP}, ${GENS} gens, seed ${SEED}${FINETUNE ? ', fine-tuned' : ''}).
  */
 export const PRETRAINED_BEST_LAP = ${best.toFixed(3)};
+/** Best lap per track id. */
+export const PRETRAINED_BEST_LAPS: Readonly<Record<string, number>> = ${JSON.stringify(
+  Object.fromEntries(Object.entries(bestLaps).map(([k, v]) => [k, Number(v.toFixed(3))])),
+)};
 export const PRETRAINED_WEIGHTS: readonly number[] = [
 ${Array.from(champion, (w) => w.toFixed(5)).join(', ')}
 ];
