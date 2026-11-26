@@ -272,7 +272,7 @@ export class TutorialPanel {
       <section class="tdone">
         <p class="eyebrow">Tutorial complete</p>
         <h2>You can drift. 🏁</h2>
-        <p>Now try it against the neural rivals. They chain ≈ 4 mini-turbos per lap, and you just learned how.</p>
+        <p>Now try it against the neural rivals. They chain ≈ 4–5 mini-turbos per lap, and you just learned how.</p>
         <button class="lbtn primary" data-a="gp">Race the neural rivals ▶</button>
         <div class="lrow"><button class="lbtn" data-a="replay">Replay tutorial</button><button class="lbtn" data-a="menu">Main menu</button></div>
       </section>`;

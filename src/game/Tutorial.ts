@@ -31,7 +31,7 @@ export const TUTORIAL_STEPS: TutorialStep[] = [
   {
     id: 'mt2',
     title: 'Ultra mini-turbo',
-    text: 'Hold a drift even longer, until the bar turns <b class="stage-2">ULTRA</b>, then release. Tip: steering <i>into</i> the drift charges faster.',
+    text: 'Hold a drift even longer, until the bar turns <b class="stage-2">ULTRA</b>, then release. Tip: keep steering while you drift, either way, to charge faster. Counter-steer to straighten the arc.',
   },
   {
     id: 'vision',
@@ -159,7 +159,7 @@ export class Tutorial {
         this.progress = k.isDrifting ? Math.min(0.95, k.driftCharge / k.tuning.miniTurbo2) : this.progress * 0.98;
         if (ev & KartEvent.BOOST && k.boostStage === 2) this.complete();
         else if (ev & KartEvent.BOOST) this.say('That was orange. Hold even longer, until ULTRA.');
-        else if (this.wasDrifting && !k.isDrifting) this.say('Released too early. Steer into the drift to charge faster.');
+        else if (this.wasDrifting && !k.isDrifting) this.say('Released too early. Keep steering (either way) to charge faster.');
         break;
       case 'vision':
         this.progress = this.stepTime / 9;

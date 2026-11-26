@@ -75,12 +75,12 @@ function driftTest(holdSeconds: number, steer: number): { stage: number; boosted
   return { stage, boosted, peak, base };
 }
 {
-  const short = driftTest(0.5, 0.6);
-  check(short.stage === 0 && !short.boosted, `short drift (0.5 s): stage ${short.stage}, no boost`);
-  const mt = driftTest(1.2, 0.0001 + 0.6);
-  check(mt.stage === 1 && mt.boosted, `1.2 s drift: stage ${mt.stage} (ORANGE), boost=${mt.boosted}, ${mt.base.toFixed(1)}→${mt.peak.toFixed(1)} m/s`);
-  const ultra = driftTest(2.2, 0.6);
-  check(ultra.stage === 2 && ultra.boosted, `2.2 s drift: stage ${ultra.stage} (ULTRA), boost=${ultra.boosted}, ${ultra.base.toFixed(1)}→${ultra.peak.toFixed(1)} m/s`);
+  const short = driftTest(0.4, 0.6);
+  check(short.stage === 0 && !short.boosted, `short drift (0.4 s): stage ${short.stage}, no boost`);
+  const mt = driftTest(0.85, 0.0001 + 0.6);
+  check(mt.stage === 1 && mt.boosted, `0.85 s drift: stage ${mt.stage} (ORANGE), boost=${mt.boosted}, ${mt.base.toFixed(1)}→${mt.peak.toFixed(1)} m/s`);
+  const ultra = driftTest(1.6, 0.6);
+  check(ultra.stage === 2 && ultra.boosted, `1.6 s drift: stage ${ultra.stage} (ULTRA), boost=${ultra.boosted}, ${ultra.base.toFixed(1)}→${ultra.peak.toFixed(1)} m/s`);
   check(ultra.peak > mt.peak, 'ultra mini-turbo is stronger than orange');
 
   // Counter-steer widens the arc: compare yaw rates.

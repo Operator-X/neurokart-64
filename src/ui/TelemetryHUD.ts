@@ -595,8 +595,8 @@ function techHTML(): string {
         <ul class="eq">
           <li>Turn rate&nbsp; <code>ω = s · ω<sub>max</sub> · f(v)</code>, &nbsp;<code>f(v) = min(1, v/6) · (1 − 0.35 v/v<sub>max</sub>)</code></li>
           <li>Hop&nbsp; <code>v<sub>y</sub> = +5.5 m/s, g = −22 m/s²</code> → 0.5 s airtime; landing with steer held locks a drift</li>
-          <li>Drift&nbsp; <code>ω = d · ω<sub>max</sub> f(v) · (0.9 + 0.5 · s·d)</code>. Velocity and chassis are decoupled by slip <code>β → ±22°</code>, so counter-steer widens the arc but never breaks the drift</li>
-          <li>Mini-turbo&nbsp; charge rate <code>1 + 0.2 · s·d</code>; ≥ 0.9 s → <b class="stage-1">+25 % / 1.1 s</b>, ≥ 1.8 s → <b class="stage-2">+40 % / 1.6 s</b></li>
+          <li>Drift&nbsp; <code>ω = d · ω<sub>max</sub> f(v) · (0.55 + 0.45 · s·d)</code>. Velocity and chassis are decoupled by slip <code>β → ±22°</code>, so counter-steer widens the arc but never breaks the drift</li>
+          <li>Mini-turbo&nbsp; charge rate <code>1 + 0.3 · |s|</code>; ≥ 0.65 s → <b class="stage-1">+25 % / 1.1 s</b>, ≥ 1.35 s → <b class="stage-2">+40 % / 1.6 s</b></li>
           <li>Barrier&nbsp; <code>v ← v − (1+e)(v·n̂)n̂</code>, <code>e = 0.45</code>, plus scrape friction</li>
         </ul>
         <h3>2 · Track <small>closed centripetal Catmull-Rom</small></h3>
@@ -610,7 +610,7 @@ function techHTML(): string {
         <h3>4 · Neuroevolution <small>offline, headless Node</small></h3>
         <p>Genetic algorithm: population 150 × 200 generations, elitism 6, tournament selection, uniform crossover, Gaussian mutation. Fitness <code>= metres + finish-time bonus + 12·mini-turbos − 10·wall hits</code>. The champion must lap 3× cleanly from every grid slot before it ships.</p>
         <p>Press <kbd>L</kbd> to watch the <b>same algorithm run live</b> from random weights: 20 ghost karts per generation, top 4 kept as elites, the rest bred by crossover + mutation. Usually laps within ~10 generations, then you can race the result.</p>
-        <p class="callout">Nobody told the network to drift. It discovered hop-drift mini-turbos by itself (≈ 4 per lap), cutting lap time from 28.2 s (pure-pursuit baseline) to ${PRETRAINED_BEST_LAP.toFixed(2)} s.</p>
+        <p class="callout">Nobody told the network to drift. It discovered hop-drift mini-turbos by itself (≈ 4–5 per lap), cutting lap time from 28.2 s (pure-pursuit baseline) to ${PRETRAINED_BEST_LAP.toFixed(2)} s.</p>
       </article>
     </div>
     <p class="foot">TypeScript · Three.js r187 · Vite · zero external assets: geometry, textures, particles all generated in code.</p>

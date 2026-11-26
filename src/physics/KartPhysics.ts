@@ -75,12 +75,12 @@ export const DEFAULT_TUNING: KartTuning = {
   hopImpulse: 5.5,
   gravity: 22,
   driftMinSpeedFrac: 0.45,
-  driftBase: 0.9,
-  driftRange: 0.5,
+  driftBase: 0.55, // neutral drift ≈ 39 m radius at top speed (corners here are 20–60 m)
+  driftRange: 0.45, // counter-steer ≈ 210 m (nearly straight) … into ≈ 21 m (tightest hairpin)
   driftSlip: THREE.MathUtils.degToRad(22),
   driftDrag: 0.05,
-  miniTurbo1: 0.9, // seconds of (neutral-steer) charge
-  miniTurbo2: 1.8,
+  miniTurbo1: 0.65, // seconds of (neutral-steer) charge
+  miniTurbo2: 1.35,
   restitution: 0.45,
   radius: 0.95,
   slopeFactor: 0.6,
@@ -303,7 +303,8 @@ export class KartPhysics {
       } else {
         const into = THREE.MathUtils.clamp(steer * this.driftDir, -1, 1);
         // Charge rate: 0.8× counter-steering … 1.0× neutral … 1.2× full into the turn.
-        this.driftCharge += dt * (1 + 0.2 * into);
+        // Active steering either way charges faster (rewards working the drift).
+        this.driftCharge += dt * (1 + 0.3 * Math.abs(into));
         const stage: DriftStage =
           this.driftCharge >= tu.miniTurbo2 ? 2 : this.driftCharge >= tu.miniTurbo1 ? 1 : 0;
         if (stage > this.driftStage) {
