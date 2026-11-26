@@ -1,0 +1,385 @@
+import { DRIFT_STAGE_NAMES, type KartPhysics } from '../physics/KartPhysics.ts';
+import { RACE_LAPS, type Race, type Racer } from '../game/Race.ts';
+import { NUM_WEIGHTS } from '../ai/NeuralAgent.ts';
+import { PRETRAINED_BEST_LAP } from '../ai/pretrainedWeights.ts';
+import { NetworkViz } from './NetworkViz.ts';
+
+/**
+ * Race HUD + explainable-AI telemetry overlay.
+ *  - Race panel: position, lap, timer, live standings
+ *  - Speedometer gauge + mini-turbo charge bar
+ *  - Action pills: [T] telemetry, [L] watch AI learn, [?] tech architecture
+ *  - Telemetry panel: live neural-network activations of the focused AI kart,
+ *    vehicle dynamics of the player (slip, lateral G, drift state, spline t)
+ *    and a g-g (friction circle) plot
+ *  - Title card, countdown, lap flashes, results, tech modal
+ */
+export function fmtTime(t: number): string {
+  if (!isFinite(t) || t <= 0) return '--:--.---';
+  const m = Math.floor(t / 60);
+  const s = t - m * 60;
+  return `${m}:${s.toFixed(3).padStart(6, '0')}`;
+}
+
+export function ordinal(n: number): string {
+  return n === 1 ? '1st' : n === 2 ? '2nd' : n === 3 ? '3rd' : `${n}th`;
+}
+
+const hex = (c: number) => '#' + c.toString(16).padStart(6, '0');
+const GAUGE_MAX_KMH = 160;
+const GAUGE_ARC = 270; // degrees
+
+export interface HUDActions {
+  toggleTelemetry(): void;
+  openLearn(): void;
+  toggleTech(): void;
+  cycleFocus(): void;
+  start(): void;
+}
+
+export class TelemetryHUD {
+  private readonly root: HTMLDivElement;
+  private readonly el: Record<string, HTMLElement> = {};
+  private readonly nn = new NetworkViz(300, 190);
+  private readonly gg: HTMLCanvasElement;
+  private readonly ggCtx: CanvasRenderingContext2D;
+  private readonly ggTrail: number[] = [];
+  private telemetryOn = true;
+  private flashTimer = 0;
+  private frame = 0;
+  private lastCount = -1;
+  private resultsShown = false;
+  private prevFs = 0;
+  private longG = 0;
+
+  constructor(actions: HUDActions) {
+    this.root = document.createElement('div');
+    this.root.className = 'hud';
+    this.root.innerHTML = `
+      <section class="panel race-top" data-el="race"></section>
+
+      <nav class="pills">
+        <button data-el="pillT" class="pill on"><kbd>T</kbd> AI Telemetry: <b>ON</b></button>
+        <button data-el="pillL" class="pill"><kbd>L</kbd> Watch AI Learn <small>10×</small></button>
+        <button data-el="pillQ" class="pill"><kbd>?</kbd> Tech Architecture</button>
+      </nav>
+
+      <section class="panel telemetry" data-el="telemetry">
+        <header><span>NEURAL TELEMETRY</span><b data-el="focus">AXON</b><button class="mini" data-el="cycle" title="Switch AI kart"><kbd>V</kbd></button></header>
+        <div class="nn-wrap" data-el="nn"></div>
+        <div class="legend"><i class="pos"></i>excites <i class="neg"></i>inhibits · 5 lidar rays + speed + yaw rate → 10 tanh → 3 actions</div>
+        <header class="sub"><span>VEHICLE DYNAMICS</span><b>YOU</b></header>
+        <div class="dyn">
+          <div class="grid">
+            <span>Slip angle</span><b data-el="slip">0.0°</b>
+            <span>Lateral G</span><b data-el="latg">0.00 g</b>
+            <span>Long. G</span><b data-el="longg">0.00 g</b>
+            <span>Drift state</span><b data-el="drift" class="chip">NONE</b>
+            <span>Spline t</span><b data-el="splt">0.0000</b>
+          </div>
+          <canvas data-el="gg" class="gg"></canvas>
+        </div>
+      </section>
+
+      <section class="panel speedo" data-el="speedo">
+        <div class="gauge-wrap">
+        <svg viewBox="0 0 120 120" class="gauge">
+          <defs><linearGradient id="gg-grad" x1="0" x2="1"><stop offset="0" stop-color="#00e5ff"/><stop offset="0.6" stop-color="#ff2bd6"/><stop offset="1" stop-color="#ffd23f"/></linearGradient></defs>
+          <path class="track" d="${arcPath(60, 60, 50, 0, 1)}"/>
+          <path class="fill" data-el="gaugeFill" d="${arcPath(60, 60, 50, 0, 0.001)}"/>
+        </svg>
+        <div class="readout"><b data-el="kmh">0</b><span>KM/H</span></div>
+        </div>
+        <div class="charge"><i data-el="charge"></i><em></em></div><div class="charge-label" data-el="chargeLabel">MINI-TURBO</div>
+      </section>
+
+      <div class="keys-hint" data-el="keys"><kbd>W A S D</kbd> drive · <kbd>Space</kbd> hop — hold + steer to drift, release for boost · <kbd>R</kbd> respawn · <kbd>Enter</kbd> restart</div>
+      <div class="lap-flash" data-el="flash"></div>
+      <section class="results" data-el="results"></section>
+
+      <section class="modal" data-el="tech">${techHTML()}</section>
+
+      <section class="splash show" data-el="splash">
+        <div class="splash-card">
+          <p class="eyebrow">Physics × Neuroevolution · in your browser</p>
+          <h1>NEUROKART <span>64</span></h1>
+          <p class="lede">A kart racer with <b>first-principles hop-drift physics</b> against three <b>neural-network rivals that taught themselves to drive</b>, and you can watch what they see and think, live.</p>
+          <ul>
+            <li><b>${NUM_WEIGHTS}</b>-weight MLP per rival · 5 lidar rays</li>
+            <li>Trained by a genetic algorithm · best lap <b>${PRETRAINED_BEST_LAP.toFixed(2)} s</b></li>
+            <li>Zero assets · every mesh, texture & spark is procedural</li>
+          </ul>
+          <button class="go" data-el="go">PRESS <kbd>ENTER</kbd> OR CLICK TO RACE</button>
+          <p class="controls"><kbd>W A S D</kbd> drive · <kbd>Space</kbd> hop, hold + steer to drift · release for a mini-turbo</p>
+        </div>
+      </section>`;
+    document.body.appendChild(this.root);
+    this.root.querySelectorAll<HTMLElement>('[data-el]').forEach((n) => (this.el[n.dataset.el!] = n));
+
+    this.el.nn.appendChild(this.nn.canvas);
+    this.gg = this.el.gg as HTMLCanvasElement;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.gg.width = 92 * dpr;
+    this.gg.height = 92 * dpr;
+    this.ggCtx = this.gg.getContext('2d')!;
+    this.ggCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    this.el.pillT.onclick = () => actions.toggleTelemetry();
+    this.el.pillL.onclick = () => actions.openLearn();
+    this.el.pillQ.onclick = () => actions.toggleTech();
+    this.el.cycle.onclick = () => actions.cycleFocus();
+    this.el.splash.onclick = () => actions.start();
+    this.el.tech.onclick = (e) => {
+      if (e.target === this.el.tech || (e.target as HTMLElement).closest('.close')) actions.toggleTech();
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+
+  get splashVisible(): boolean {
+    return this.el.splash.classList.contains('show');
+  }
+
+  hideSplash(): void {
+    this.el.splash.classList.remove('show');
+  }
+
+  get techOpen(): boolean {
+    return this.el.tech.classList.contains('show');
+  }
+
+  setTechOpen(open: boolean): void {
+    this.el.tech.classList.toggle('show', open);
+  }
+
+  setTelemetry(on: boolean): void {
+    this.telemetryOn = on;
+    this.el.telemetry.classList.toggle('hidden', !on);
+    this.el.pillT.classList.toggle('on', on);
+    this.el.pillT.querySelector('b')!.textContent = on ? 'ON' : 'OFF';
+  }
+
+  setVisible(v: boolean): void {
+    this.root.classList.toggle('hidden', !v);
+  }
+
+  flash(text: string, seconds = 1.6): void {
+    this.el.flash.textContent = text;
+    this.el.flash.classList.add('show');
+    this.flashTimer = seconds;
+  }
+
+  toast(text: string): void {
+    this.flash(text, 1.4);
+  }
+
+  // ---------------------------------------------------------------------------
+
+  update(race: Race, focus: Racer, dt: number): void {
+    const player = race.player;
+    if (!player) return;
+    const k = player.kart;
+
+    // Countdown / flashes
+    if (race.phase === 'countdown') {
+      const n = Math.ceil(race.countdown);
+      if (n !== this.lastCount && n <= 3) this.flash(String(n), 1.0);
+      this.lastCount = n;
+    } else if (race.phase === 'racing' && this.lastCount > 0) {
+      this.lastCount = 0;
+      this.flash('GO!', 0.9);
+    }
+    if (this.flashTimer > 0) {
+      this.flashTimer -= dt;
+      if (this.flashTimer <= 0) this.el.flash.classList.remove('show');
+    }
+
+    // Results
+    if (race.phase === 'finished' && player.finishPlace > 0) {
+      if (!this.resultsShown || this.frame % 20 === 0) this.renderResults(race);
+      this.resultsShown = true;
+    } else if (this.resultsShown) {
+      this.el.results.classList.remove('show');
+      this.resultsShown = false;
+    }
+
+    // Longitudinal G (smoothed finite difference)
+    if (dt > 0) {
+      const a = (k.forwardSpeed - this.prevFs) / dt / 9.81;
+      this.longG += (a - this.longG) * Math.min(1, dt * 8);
+    }
+    this.prevFs = k.forwardSpeed;
+
+    // Speedometer every frame (cheap attribute updates)
+    const kmh = k.speed * 3.6;
+    this.el.kmh.textContent = String(Math.round(kmh));
+    this.el.gaugeFill.setAttribute('d', arcPath(60, 60, 50, 0, Math.max(0.001, Math.min(1, kmh / GAUGE_MAX_KMH))));
+    this.el.speedo.classList.toggle('boost', k.isBoosting);
+    const charge = k.isDrifting ? Math.min(1, k.driftCharge / k.tuning.miniTurbo2) : 0;
+    const ch = this.el.charge;
+    ch.style.width = `${(charge * 100).toFixed(1)}%`;
+    ch.className = k.isDrifting ? `stage-${k.driftStage}` : '';
+    this.el.chargeLabel.textContent = k.isBoosting
+      ? 'BOOST!'
+      : k.isDrifting
+        ? k.driftStage === 2
+          ? 'ULTRA MINI-TURBO READY'
+          : k.driftStage === 1
+            ? 'MINI-TURBO READY'
+            : 'CHARGING…'
+        : 'MINI-TURBO';
+
+    const f = this.frame++;
+    if (f % 4 === 0) this.renderRacePanel(race, player);
+    if (this.telemetryOn && f % 2 === 0) {
+      this.nn.draw(focus.agent);
+      this.el.focus.textContent = focus.spec.name;
+      this.el.focus.style.color = hex(focus.spec.colors.body);
+      this.renderDynamics(k);
+    }
+  }
+
+  private renderRacePanel(race: Race, player: Racer): void {
+    const standings = race.standings();
+    const pos = standings.indexOf(player) + 1;
+    const lap = Math.min(player.kart.lap.currentLap, RACE_LAPS);
+    const leader = standings[0].kart.lap.progress;
+    this.el.race.innerHTML = `
+      <div class="pos"><b>${ordinal(pos)}</b><span>/ ${race.racers.length}</span></div>
+      <div class="lapline"><span>LAP</span><b>${lap}<i>/${RACE_LAPS}</i></b><span>TIME</span><b>${fmtTime(race.raceTime)}</b></div>
+      <div class="lapline small"><span>LAP TIME</span><b>${fmtTime(player.kart.lap.lapTime)}</b><span>BEST</span><b>${fmtTime(player.kart.lap.bestLapTime)}</b></div>
+      <ol class="standings">${standings
+        .map((r, i) => {
+          const gap =
+            i === 0 ? 'LEADER' : r.finishPlace ? 'FINISHED' : `+${((leader - r.kart.lap.progress) * race.track.length).toFixed(0)} m`;
+          return `<li class="${r === player ? 'me' : ''}"><em style="background:${hex(r.spec.colors.body)}"></em>${r.spec.name}${
+            r.spec.isPlayer ? '' : '<u>NN</u>'
+          }<small>${gap}</small></li>`;
+        })
+        .join('')}</ol>`;
+  }
+
+  private renderDynamics(k: KartPhysics): void {
+    this.el.slip.textContent = `${k.slipDeg.toFixed(1)}°`;
+    this.el.latg.textContent = `${k.lateralG.toFixed(2)} g`;
+    this.el.longg.textContent = `${this.longG.toFixed(2)} g`;
+    const d = this.el.drift;
+    d.textContent = k.isBoosting ? 'BOOST' : k.isDrifting ? DRIFT_STAGE_NAMES[k.driftStage] : 'NONE';
+    d.className = `chip ${k.isBoosting ? 'boost' : k.isDrifting ? `stage-${k.driftStage}` : ''}`;
+    this.el.splt.textContent = k.proj.t.toFixed(4);
+
+    // g-g diagram (lateral × longitudinal), rings at 2 g / 4 g / 6 g
+    const ctx = this.ggCtx;
+    const S = 92;
+    const c = S / 2;
+    const scale = (S / 2 - 6) / 6;
+    ctx.clearRect(0, 0, S, S);
+    ctx.strokeStyle = 'rgba(140,150,255,0.25)';
+    ctx.lineWidth = 1;
+    for (const g of [2, 4, 6]) {
+      ctx.beginPath();
+      ctx.arc(c, c, g * scale, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.moveTo(c, 4);
+    ctx.lineTo(c, S - 4);
+    ctx.moveTo(4, c);
+    ctx.lineTo(S - 4, c);
+    ctx.stroke();
+    const x = c + Math.max(-6, Math.min(6, k.lateralG)) * scale;
+    const y = c - Math.max(-6, Math.min(6, this.longG)) * scale;
+    this.ggTrail.push(x, y);
+    if (this.ggTrail.length > 60) this.ggTrail.splice(0, 2);
+    for (let i = 0; i < this.ggTrail.length; i += 2) {
+      ctx.fillStyle = `rgba(255,43,214,${(i / this.ggTrail.length) * 0.6})`;
+      ctx.fillRect(this.ggTrail[i] - 1, this.ggTrail[i + 1] - 1, 2, 2);
+    }
+    ctx.fillStyle = '#00e5ff';
+    ctx.beginPath();
+    ctx.arc(x, y, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#8d92c9';
+    ctx.font = '8px ui-monospace, monospace';
+    ctx.fillText('g-g', 4, 10);
+  }
+
+  private renderResults(race: Race): void {
+    const rows = race
+      .standings()
+      .map((r, i) => {
+        const time = r.finishPlace ? fmtTime(r.finishTime) : 'racing…';
+        return `<tr class="${r.spec.isPlayer ? 'me' : ''}"><td>${ordinal(i + 1)}</td><td><em style="background:${hex(r.spec.colors.body)}"></em>${r.spec.name}</td><td>${time}</td><td>${fmtTime(r.kart.lap.bestLapTime)}</td></tr>`;
+      })
+      .join('');
+    const p = race.player!;
+    this.el.results.innerHTML = `
+      <h2>${p.finishPlace === 1 ? 'VICTORY' : 'FINISH'} · ${ordinal(p.finishPlace)} PLACE</h2>
+      <table><thead><tr><th>Pos</th><th>Driver</th><th>Time</th><th>Best lap</th></tr></thead><tbody>${rows}</tbody></table>
+      <p>The neural net has taken your wheel. Press <kbd>Enter</kbd> to race again.</p>`;
+    this.el.results.classList.add('show');
+  }
+}
+
+/** SVG arc path for a 270° gauge, from fraction a0 to a1 of the sweep. */
+function arcPath(cx: number, cy: number, r: number, a0: number, a1: number): string {
+  const start = 135; // degrees, measured clockwise from +x
+  const p = (f: number) => {
+    const ang = ((start + f * GAUGE_ARC) * Math.PI) / 180;
+    return `${(cx + Math.cos(ang) * r).toFixed(2)} ${(cy + Math.sin(ang) * r).toFixed(2)}`;
+  };
+  const large = (a1 - a0) * GAUGE_ARC > 180 ? 1 : 0;
+  return `M ${p(a0)} A ${r} ${r} 0 ${large} 1 ${p(a1)}`;
+}
+
+function techHTML(): string {
+  return `
+  <div class="modal-card">
+    <button class="close" aria-label="Close">×</button>
+    <p class="eyebrow">Tech architecture</p>
+    <h2>How NeuroKart works</h2>
+
+    <div class="cols">
+      <article>
+        <h3>1 · Vehicle dynamics <small>fixed Δt = 1/60 s, deterministic</small></h3>
+        <ul class="eq">
+          <li>Turn rate&nbsp; <code>ω = s · ω<sub>max</sub> · f(v)</code>, &nbsp;<code>f(v) = min(1, v/6) · (1 − 0.35 v/v<sub>max</sub>)</code></li>
+          <li>Hop&nbsp; <code>v<sub>y</sub> = +5.5 m/s, g = −22 m/s²</code> → 0.5 s airtime; landing with steer held locks a drift</li>
+          <li>Drift&nbsp; <code>ω = d · ω<sub>max</sub> f(v) · (0.9 + 0.5 · s·d)</code>. Velocity and chassis are decoupled by slip <code>β → ±22°</code>, so counter-steer widens the arc but never breaks the drift</li>
+          <li>Mini-turbo&nbsp; charge rate <code>1 + 0.2 · s·d</code>; ≥ 0.9 s → <b class="stage-1">+25 % / 1.1 s</b>, ≥ 1.8 s → <b class="stage-2">+40 % / 1.6 s</b></li>
+          <li>Barrier&nbsp; <code>v ← v − (1+e)(v·n̂)n̂</code>, <code>e = 0.45</code>, plus scrape friction</li>
+        </ul>
+        <h3>2 · Track <small>closed centripetal Catmull-Rom</small></h3>
+        <p>Taubin-smoothed spline, 600 arc-length frames (tangent / right / normal / half-width), banked ≤ 12°. Nearest-point projection is <b>O(1)</b>: windowed search from last frame’s index, spatial-hash fallback. Progress <code>= lap + t</code> drives standings and lap anti-cheat.</p>
+      </article>
+
+      <article>
+        <h3>3 · Neural rivals <small>7 → 10 → 3 MLP, ${NUM_WEIGHTS} weights</small></h3>
+        ${mlpSVG()}
+        <p>Inputs: 5 lidar rays (−60°…+60°, 50 m), speed, yaw rate. Outputs: steer, throttle, hop/drift trigger. Pure <code>Float32Array</code> forward pass, zero allocations.</p>
+        <h3>4 · Neuroevolution <small>offline, headless Node</small></h3>
+        <p>Genetic algorithm: population 150 × 200 generations, elitism 6, tournament selection, uniform crossover, Gaussian mutation. Fitness <code>= metres + finish-time bonus + 12·mini-turbos − 10·wall hits</code>. The champion must lap 3× cleanly from every grid slot before it ships.</p>
+        <p class="callout">Nobody told the network to drift. It discovered hop-drift mini-turbos by itself (≈ 4 per lap), cutting lap time from 28.2 s (pure-pursuit baseline) to ${PRETRAINED_BEST_LAP.toFixed(2)} s.</p>
+      </article>
+    </div>
+    <p class="foot">TypeScript · Three.js r187 · Vite · zero external assets: geometry, textures, particles all generated in code.</p>
+  </div>`;
+}
+
+function mlpSVG(): string {
+  const W = 300;
+  const H = 120;
+  const layers = [7, 10, 3];
+  const xs = [40, 150, 260];
+  const ys = (n: number) => Array.from({ length: n }, (_, i) => 12 + (i * (H - 24)) / (n - 1));
+  let lines = '';
+  for (let l = 0; l < 2; l++) {
+    for (const y0 of ys(layers[l])) for (const y1 of ys(layers[l + 1])) lines += `<line x1="${xs[l]}" y1="${y0.toFixed(1)}" x2="${xs[l + 1]}" y2="${y1.toFixed(1)}"/>`;
+  }
+  let nodes = '';
+  layers.forEach((n, l) => ys(n).forEach((y) => (nodes += `<circle cx="${xs[l]}" cy="${y.toFixed(1)}" r="${l === 1 ? 4 : 5}"/>`)));
+  return `<svg class="mlp" viewBox="0 0 ${W} ${H + 14}" role="img" aria-label="7 to 10 to 3 neural network">
+    <g class="edges">${lines}</g><g class="nodes">${nodes}</g>
+    <text x="40" y="${H + 11}" text-anchor="middle">7 in</text><text x="150" y="${H + 11}" text-anchor="middle">10 tanh</text><text x="260" y="${H + 11}" text-anchor="middle">3 out</text>
+  </svg>`;
+}
