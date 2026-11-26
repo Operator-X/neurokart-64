@@ -25,6 +25,7 @@ export interface Ghost {
   elite: boolean;
   hits: number;
   boosts: number;
+  fell: boolean;
   steps: number;
   fitness: number;
   private_start: number;
@@ -79,6 +80,7 @@ export class LiveEvolution {
       elite: false,
       hits: 0,
       boosts: 0,
+      fell: false,
       steps: 0,
       fitness: 0,
       private_start: 0,
@@ -119,6 +121,7 @@ export class LiveEvolution {
       g.finished = false;
       g.elite = this.pop.generation > 0 && g.index < eliteN; // Population keeps elites first
       g.hits = g.boosts = g.steps = 0;
+      g.fell = false;
       g.fitness = 0;
       g.private_start = g.private_check = g.kart.lap.progress;
     }
@@ -156,6 +159,12 @@ export class LiveEvolution {
       const e = k.consumeEvents();
       if (e & KartEvent.WALL && k.lastWallImpact > 1.5) g.hits++;
       if (e & KartEvent.BOOST) g.boosts++;
+      if (e & KartEvent.FALL) {
+        // Wall-less track: falling off eliminates the ghost (and costs fitness).
+        g.fell = true;
+        this.finish(g, false);
+        continue;
+      }
       if (e & KartEvent.LAP) {
         this.bestLapEver = Math.min(this.bestLapEver, k.lap.lastLapTime);
         if (k.lap.lapsCompleted >= this.laps) {
@@ -184,7 +193,8 @@ export class LiveEvolution {
       (g.finished ? (this.maxTime - time) * 40 : 0) +
       g.boosts * 12 -
       g.hits * 10 -
-      (stalled ? 50 : 0);
+      (stalled ? 50 : 0) -
+      (g.fell ? 120 : 0);
   }
 
   private endGeneration(): GenerationStats {

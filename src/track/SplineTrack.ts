@@ -101,10 +101,14 @@ export class SplineTrack {
   private readonly tmpB = new THREE.Vector3();
 
   readonly def: TrackDef;
+  /** Barrier walls present (false = karts can fall off the edge). */
+  readonly walls: boolean;
+  readonly baseHalfWidth: number;
 
   constructor(samples = 600, def: TrackDef = TRACKS[0]) {
-    this.samples = samples;
     this.def = def;
+    this.walls = def.walls !== false;
+    this.baseHalfWidth = def.halfWidth ?? TRACK_BASE_HALF_WIDTH;
     const raw = new THREE.CatmullRomCurve3(
       def.points.map(([x, y, z]) => new THREE.Vector3(x, y, z)),
       true,
@@ -113,6 +117,9 @@ export class SplineTrack {
     this.curve = new THREE.CatmullRomCurve3(smoothClosedPolyline(raw, 160, 40), true, 'centripetal');
     this.curve.arcLengthDivisions = 6000;
     this.length = this.curve.getLength();
+    // Long tracks get more frames so sample spacing stays ≈ ≤ 2 m.
+    samples = Math.max(samples, Math.round(this.length / 1.97));
+    this.samples = samples;
     this.ds = this.length / samples;
 
     this.pos = new Float32Array(samples * 3);
@@ -187,7 +194,7 @@ export class SplineTrack {
       R.copy(R0).multiplyScalar(cb).addScaledVector(U0, sb).normalize();
       U.crossVectors(R, t).normalize();
 
-      const hw = TRACK_BASE_HALF_WIDTH + Math.min(TRACK_CORNER_WIDENING, Math.abs(k[i]) * 80);
+      const hw = this.baseHalfWidth + Math.min(TRACK_CORNER_WIDENING, Math.abs(k[i]) * 80);
 
       this.pos.set([P[i].x, P[i].y, P[i].z], i * 3);
       this.tan.set([t.x, t.y, t.z], i * 3);

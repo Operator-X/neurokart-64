@@ -86,6 +86,9 @@ export const DEFAULT_TUNING: KartTuning = {
   slopeFactor: 0.6,
 };
 
+/** Seconds spent falling before the kart is put back on the road. */
+export const FALL_TIME = 1.1;
+
 /** Drift charge stage. 0 = blue sparks, 1 = orange (mini-turbo), 2 = purple (ultra). */
 export type DriftStage = 0 | 1 | 2;
 export const DRIFT_STAGE_NAMES = ['BLUE', 'ORANGE', 'ULTRA'] as const;
@@ -100,6 +103,10 @@ export const KartEvent = {
   LAP: 64,
   DRIFT_CANCEL: 128,
   BUMP: 256,
+  /** Left the road on a wall-less track. */
+  FALL: 512,
+  /** Put back on the road after a fall. */
+  RESPAWN: 1024,
 } as const;
 
 const tmpV = new THREE.Vector3();
@@ -154,10 +161,19 @@ export class KartPhysics {
   readonly lap = new LapTracker();
   /** Disable to test the drift state machine without wall contact. */
   barriers = true;
+  /** Wall-less track: leaving the road means falling (set from the track). */
+  readonly edgeFall: boolean;
+  falling = false;
+  fallTime = 0;
+  falls = 0;
+  /** Last spline t where the kart was safely on the road (respawn point). */
+  private lastSafeT = 0;
 
   constructor(track: SplineTrack, tuning: Partial<KartTuning> = {}) {
     this.track = track;
     this.tuning = { ...DEFAULT_TUNING, ...tuning };
+    this.barriers = track.walls;
+    this.edgeFall = !track.walls;
   }
 
   get speed(): number {
@@ -203,13 +219,21 @@ export class KartPhysics {
     this.recoverTimer = 0;
     this.steerSmoothed = 0;
     this.wallHits = 0;
+    this.falls = 0;
+    this.falling = false;
+    this.fallTime = 0;
+    this.lastSafeT = this.proj.t;
     this.events = 0;
     this.lap.reset(this.proj.t);
   }
 
   /** Put the kart back on the centre line at its current progress (keeps lap state). */
   respawn(): void {
-    const t = this.proj.t;
+    const t = this.falling ? this.lastSafeT : this.proj.t;
+    this.falling = false;
+    this.fallTime = 0;
+    this.driftCharge = 0;
+    this.driftStage = 0;
     this.track.pointAt(t, 0, this.position);
     this.prevPosition.copy(this.position);
     this.track.project(this.position, this.proj, this.proj.index);
@@ -232,6 +256,11 @@ export class KartPhysics {
     this.prevYaw = this.yaw;
     this.prevSlip = this.slip;
     this.throttle = input.throttle;
+
+    if (this.falling) {
+      this.stepFalling(dt);
+      return;
+    }
 
     this.steerSmoothed += (input.steer - this.steerSmoothed) * Math.min(1, dt * 11);
     const steer = this.steerSmoothed;
@@ -360,10 +389,52 @@ export class KartPhysics {
     if (this.barriers) this.resolveBarrier(dt);
 
     const p = this.proj;
+    if (this.edgeFall) {
+      const edge = p.halfWidth + TRACK_CURB_WIDTH;
+      if (Math.abs(p.lateral) > edge + 0.3 && this.hopHeight < 1) {
+        this.startFall();
+        return;
+      }
+      if (Math.abs(p.lateral) < p.halfWidth) this.lastSafeT = p.t;
+    }
     this.position.y = p.center.y + p.right.y * p.lateral + this.hopHeight;
     this.wheelSpin += fs * dt;
 
     if (this.lap.update(p.t, dt)) this.events |= KartEvent.LAP;
+  }
+
+  private startFall(): void {
+    const p = this.proj;
+    this.position.y = p.center.y + p.right.y * p.lateral + this.hopHeight;
+    this.falling = true;
+    this.fallTime = 0;
+    this.grounded = false;
+    this.vy = Math.min(this.vy, 0);
+    this.hopHeight = 0;
+    if (this.driftDir !== 0) this.endDrift();
+    this.boostTimer = 0;
+    this.boostMult = 0;
+    this.falls++;
+    this.events |= KartEvent.FALL;
+  }
+
+  /** Ballistic fall into the void, then back onto the road ~1.1 s later. */
+  private stepFalling(dt: number): void {
+    this.fallTime += dt;
+    this.vy -= this.tuning.gravity * dt;
+    const drag = Math.exp(-0.6 * dt);
+    this.vx *= drag;
+    this.vz *= drag;
+    this.position.x += this.vx * dt;
+    this.position.y += this.vy * dt;
+    this.position.z += this.vz * dt;
+    this.yaw += this.yawRate * 0.6 * dt; // keep spinning a little
+    this.forwardSpeed = 0;
+    this.lateralG = 0;
+    if (this.fallTime >= FALL_TIME) {
+      this.respawn();
+      this.events |= KartEvent.RESPAWN;
+    }
   }
 
   private fireBoost(stage: DriftStage, fs: number): number {

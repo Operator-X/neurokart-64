@@ -6,6 +6,8 @@ import * as THREE from 'three';
 export interface Environment {
   sun: THREE.DirectionalLight;
   update(elapsed: number, camera: THREE.Camera): void;
+  /** 'cosmic' = full synthwave world; 'training' = blank holodeck (tutorial). */
+  setMode(mode: 'cosmic' | 'training'): void;
 }
 
 export const VOID_COLOR = 0x06070d;
@@ -54,6 +56,7 @@ export function createEnvironment(scene: THREE.Scene, center: THREE.Vector3): En
   const gridUniforms = {
     uTime: { value: 0 },
     uCam: { value: new THREE.Vector3() },
+    uTraining: { value: 0 },
   };
   const grid = new THREE.Mesh(
     new THREE.PlaneGeometry(6000, 6000, 1, 1),
@@ -72,10 +75,11 @@ export function createEnvironment(scene: THREE.Scene, center: THREE.Vector3): En
       fragmentShader: /* glsl */ `
         uniform float uTime;
         uniform vec3 uCam;
+        uniform float uTraining;
         varying vec3 vWorld;
         void main() {
-          vec2 p = vWorld.xz / 24.0;
-          p.y += uTime * 0.15;
+          vec2 p = vWorld.xz / mix(24.0, 10.0, uTraining);
+          p.y += uTime * 0.15 * (1.0 - uTraining);
           vec2 g = abs(fract(p - 0.5) - 0.5) / fwidth(p);
           float line = 1.0 - min(min(g.x, g.y), 1.0);
           float d = length(vWorld.xz - uCam.xz);
@@ -83,7 +87,12 @@ export function createEnvironment(scene: THREE.Scene, center: THREE.Vector3): En
           vec3 near = vec3(1.0, 0.17, 0.84);
           vec3 far = vec3(0.0, 0.85, 1.0);
           vec3 col = mix(near, far, smoothstep(0.0, 1400.0, d));
-          gl_FragColor = vec4(col * line, line * fade * 0.55);
+          col = mix(col, vec3(0.0, 0.9, 1.0), uTraining);
+          vec2 q = vWorld.xz / 50.0;
+          vec2 gq = abs(fract(q - 0.5) - 0.5) / fwidth(q);
+          float major = 1.0 - min(min(gq.x, gq.y) * 0.5, 1.0); // thicker 50 m lines (training mode)
+          float a = line * fade * mix(0.55, 0.35, uTraining) + major * uTraining * fade * 0.35;
+          gl_FragColor = vec4(col * max(line, major * uTraining), a);
         }`,
     }),
   );
@@ -139,8 +148,17 @@ export function createEnvironment(scene: THREE.Scene, center: THREE.Vector3): En
   sun.shadow.bias = -0.0005;
   scene.add(sun, sun.target);
 
+  const gridY = grid.position.y;
   return {
     sun,
+    setMode(mode) {
+      const training = mode === 'training';
+      gridUniforms.uTraining.value = training ? 1 : 0;
+      grid.position.y = training ? -1.5 : gridY;
+      stars.visible = !training;
+      sunMesh.visible = !training;
+      scene.fog = training ? new THREE.FogExp2(VOID_COLOR, 0.0035) : new THREE.FogExp2(VOID_COLOR, 0.0016);
+    },
     update(elapsed: number, camera: THREE.Camera) {
       gridUniforms.uTime.value = elapsed;
       gridUniforms.uCam.value.copy(camera.position);

@@ -12,8 +12,14 @@ export interface TrackDef {
   id: string;
   name: string;
   tagline: string;
-  difficulty: 1 | 2 | 3;
+  difficulty: 1 | 2 | 3 | 4;
   points: TrackPoints;
+  /** Base road half-width (m); defaults to TRACK_BASE_HALF_WIDTH. */
+  halfWidth?: number;
+  /** false = no barrier walls: leave the road and you fall (respawn penalty). */
+  walls?: boolean;
+  /** Race length; defaults to 3. */
+  laps?: number;
 }
 
 /**
@@ -122,6 +128,61 @@ export const CANYON_POINTS: TrackPoints = [
   [-76, 0, -4],
 ];
 
+/**
+ * "Void Spiral": NIGHTMARE. Narrow, long, no walls: a ribbon in the void that
+ * climbs ~38 m through hairpins and esses, then plunges back down. Fall off and
+ * you lose ~2 s.
+ */
+export const VOID_POINTS: TrackPoints = [
+  [-40, 0, 0],
+  [30, 0, 0],
+  [90, 2, 0],
+  // Climbing right sweeper
+  [140, 6, -20],
+  [160, 11, -60],
+  // Hairpin 1 (left)
+  [150, 16, -100],
+  [120, 18, -112],
+  [98, 19, -92],
+  // Esses on the ridge
+  [70, 20, -70],
+  [44, 22, -92],
+  [20, 24, -70],
+  [-6, 26, -92],
+  // Hairpin 2 (right)
+  [-34, 28, -112],
+  [-46, 29, -146],
+  [-26, 30, -172],
+  [8, 31, -170],
+  // Long climb east along the edge of the void
+  [60, 33, -192],
+  [140, 36, -205],
+  [220, 38, -208],
+  [300, 39, -196],
+  // Summit right-hander, then off-camber esses plunging south
+  [350, 38, -170],
+  [372, 34, -128],
+  [352, 30, -90],
+  [380, 26, -50],
+  [356, 22, -12],
+  // Hairpin 3 (right) at the bottom of the plunge
+  [366, 18, 30],
+  [334, 14, 58],
+  [296, 12, 44],
+  // Fast run west below the start straight, with a chicane
+  [230, 10, 62],
+  [160, 8, 70],
+  [100, 6, 64],
+  [62, 5, 86],
+  [20, 4, 66],
+  [-24, 3, 62],
+  // Hairpin 4 (right) back onto the start straight
+  [-70, 2, 50],
+  [-100, 1, 28],
+  [-96, 0, 6],
+  [-72, 0, -2],
+];
+
 export const TRACKS: readonly TrackDef[] = [
   {
     id: 'rainbow',
@@ -144,7 +205,46 @@ export const TRACKS: readonly TrackDef[] = [
     difficulty: 3,
     points: CANYON_POINTS,
   },
+  {
+    id: 'void',
+    name: 'Void Spiral',
+    tagline: 'Narrow, 1.75 km, no walls. Climbs 39 m into the void. Leave the road and you fall.',
+    difficulty: 4,
+    points: VOID_POINTS,
+    halfWidth: 7,
+    walls: false,
+    laps: 2,
+  },
 ];
+
+/**
+ * "Training Ground": the tutorial's private circuit (not in the track picker).
+ * A wide, flat stadium oval: long straights for hops, big constant-radius
+ * corners for holding drifts. Rendered in a blank holodeck world.
+ */
+export const TRAINING_TRACK: TrackDef = {
+  id: 'training',
+  name: 'Training Ground',
+  tagline: 'Simulation room for the tutorial.',
+  difficulty: 1,
+  halfWidth: 14,
+  points: [
+    [-40, 0, 0],
+    [40, 0, 0],
+    [120, 0, 0],
+    [172, 0, -22],
+    [196, 0, -78],
+    [172, 0, -134],
+    [120, 0, -156],
+    [40, 0, -156],
+    [-40, 0, -156],
+    [-120, 0, -156],
+    [-172, 0, -134],
+    [-196, 0, -78],
+    [-172, 0, -22],
+    [-120, 0, 0],
+  ],
+};
 
 export function trackById(id: string | null | undefined): TrackDef {
   return TRACKS.find((t) => t.id === id) ?? TRACKS[0];

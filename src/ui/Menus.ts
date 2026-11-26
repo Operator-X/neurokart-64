@@ -18,6 +18,8 @@ export interface MenuTrackInfo {
   path: string;
   start: [number, number];
   rivalsBest: number;
+  laps: number;
+  walls: boolean;
 }
 
 export interface MenuInfo {
@@ -34,10 +36,10 @@ interface Item {
   sub: string;
 }
 
-const DIFF = ['', 'EASY', 'MEDIUM', 'HARD'];
+const DIFF = ['', 'EASY', 'MEDIUM', 'HARD', 'NIGHTMARE'];
 
 const ITEMS: Item[] = [
-  { id: 'gp', label: 'Grand Prix', sub: '3 laps vs 3 neural rivals' },
+  { id: 'gp', label: 'Grand Prix', sub: 'Race 3 neural rivals' },
   { id: 'tutorial', label: 'Tutorial', sub: 'Learn to hop-drift in 2 minutes' },
   { id: 'learn', label: 'Watch AI Learn', sub: 'Neuroevolution live, from scratch' },
   { id: 'online', label: '1v1 Online', sub: 'Race a friend with a room link' },
@@ -52,7 +54,7 @@ function card(id: MenuItemId, info: MenuInfo): string {
   switch (id) {
     case 'gp':
       return `<p class="eyebrow">Race · ${info.track.name}</p><h2>Grand Prix</h2>
-        <p>Three laps against <b>AXON</b>, <b>SYNAPSE</b> and <b>DENDRITE</b>: one neural network that learned to drive by evolution and discovered drifting on its own.</p>
+        <p>${info.track.laps === 3 ? 'Three' : info.track.laps === 2 ? 'Two' : String(info.track.laps)} laps${info.track.walls ? '' : ' with <b class="bad">no walls</b>'} against <b>AXON</b>, <b>SYNAPSE</b> and <b>DENDRITE</b>: one neural network that learned to drive by evolution and discovered drifting on its own.</p>
         ${facts([
           ['Rivals\' best lap', t(info.track.rivalsBest)],
           ['Your best race', t(info.pbRace)],
@@ -217,7 +219,9 @@ export class MainMenu {
     const tr = this.info.track;
     const q = (n: string) => this.root.querySelector<HTMLElement>(`[data-el=${n}]`)!;
     q('tpCount').textContent = `Track ${tr.index + 1} / ${tr.count}`;
-    q('tpDiff').innerHTML = `${'<i class="on"></i>'.repeat(tr.difficulty)}${'<i></i>'.repeat(3 - tr.difficulty)} ${DIFF[tr.difficulty]}`;
+    q('tpDiff').innerHTML = `${'<i class="on"></i>'.repeat(tr.difficulty)}${'<i></i>'.repeat(Math.max(0, 3 - tr.difficulty))} ${DIFF[tr.difficulty]}`;
+    q('tpDiff').classList.toggle('nightmare', tr.difficulty >= 4);
+    this.root.querySelector('.track-pick')!.classList.toggle('nightmare', tr.difficulty >= 4);
     q('tpName').textContent = tr.name;
     q('tpTag').textContent = tr.tagline;
     q('tpMap').innerHTML = `<path d="${tr.path}" class="tp-road"/><path d="${tr.path}" class="tp-line"/><circle cx="${tr.start[0].toFixed(1)}" cy="${tr.start[1].toFixed(1)}" r="4" class="tp-start"/>`;

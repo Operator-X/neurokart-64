@@ -58,6 +58,12 @@ export class ChaseCamera {
   }
 
   update(kart: KartPhysics, kartPos: THREE.Vector3, dt: number): void {
+    if (kart.falling) {
+      // Hold position and watch the kart drop into the void.
+      this.look.lerp(kartPos, 1 - Math.exp(-10 * dt));
+      this.camera.lookAt(this.look);
+      return;
+    }
     // Heading follows the drive yaw with slight lag (more lag while drifting).
     const lag = kart.isDrifting ? 4.5 : 7;
     let d = kart.yaw - this.camYaw;

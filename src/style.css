@@ -376,3 +376,7 @@ kbd {
 .track-pick .tp-name { display: block; font: 900 18px/1.2 var(--sans); }
 .track-pick .tp-tag { color: var(--muted); font-size: 12px; }
 @media (max-width: 860px) { .menu-right { display: none; } }
+.track-pick.nightmare { border-color: rgba(255, 51, 85, 0.6); box-shadow: 0 0 26px rgba(255, 51, 85, 0.25); }
+.track-pick .diff.nightmare { color: var(--bad); }
+.track-pick .diff.nightmare i.on { background: var(--bad); box-shadow: 0 0 8px var(--bad); }
+.track-pick.nightmare .tp-line { stroke: var(--bad); filter: drop-shadow(0 0 4px rgba(255, 51, 85, 0.9)); }

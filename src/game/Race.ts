@@ -2,7 +2,7 @@ import { KartEvent, KartPhysics, PHYSICS_DT, createInput, type KartInput } from 
 import { resolveKartCollisions } from '../physics/KartCollisions.ts';
 import type { SplineTrack } from '../track/SplineTrack.ts';
 import { NeuralAgent, type AgentTraits } from '../ai/NeuralAgent.ts';
-import { PRETRAINED_WEIGHTS } from '../ai/pretrainedWeights.ts';
+import { brainFor } from '../ai/brains.ts';
 import { gridSlot } from '../ai/evaluate.ts';
 import { mulberry32 } from '../ai/NeuroEvolution.ts';
 
@@ -61,6 +61,8 @@ export class Race {
   raceTime = 0;
   /** Rubber-band strength (0 = off). Gently keeps AI near the player. */
   catchUp = 1;
+  /** Laps for this race (wall-less / long tracks race fewer). */
+  readonly laps: number;
   /** Tag shown next to AI names ('NN' = shipped pretrained brain, 'G12' = evolved live). */
   brainLabel = 'NN';
   /** Attract mode (main menu): the player's kart is driven by its neural net too. */
@@ -72,11 +74,12 @@ export class Race {
 
   constructor(track: SplineTrack, roster: RacerSpec[] = DEFAULT_ROSTER) {
     this.track = track;
+    this.laps = track.def.laps ?? RACE_LAPS;
     this.racers = roster.map((spec, index) => ({
       index,
       spec,
       kart: new KartPhysics(track),
-      agent: new NeuralAgent(PRETRAINED_WEIGHTS, spec.traits),
+      agent: new NeuralAgent(brainFor(track.def.id), spec.traits),
       input: createInput(),
       finishPlace: 0,
       finishTime: 0,
@@ -98,7 +101,7 @@ export class Race {
     let j = 0;
     for (const r of this.racers) {
       if (r.spec.isPlayer) continue;
-      r.agent.mlp.setWeights(genomes ? genomes[j++ % genomes.length] : PRETRAINED_WEIGHTS);
+      r.agent.mlp.setWeights(genomes ? genomes[j++ % genomes.length] : brainFor(this.track.def.id));
     }
     this.brainLabel = genomes ? label : 'NN';
   }
@@ -179,7 +182,7 @@ export class Race {
     for (const r of this.racers) {
       const e = r.kart.consumeEvents();
       r.events |= e;
-      if (e & KartEvent.LAP && r.finishPlace === 0 && r.kart.lap.lapsCompleted >= RACE_LAPS) {
+      if (e & KartEvent.LAP && r.finishPlace === 0 && r.kart.lap.lapsCompleted >= this.laps) {
         r.finishPlace = ++this.finishCount;
         r.finishTime = this.raceTime;
         if (r.spec.isPlayer) this.phase = 'finished';

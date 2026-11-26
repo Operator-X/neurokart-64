@@ -1,5 +1,5 @@
 import { DRIFT_STAGE_NAMES, type KartPhysics } from '../physics/KartPhysics.ts';
-import { RACE_LAPS, type Race, type Racer } from '../game/Race.ts';
+import type { Race, Racer } from '../game/Race.ts';
 import { NUM_WEIGHTS } from '../ai/NeuralAgent.ts';
 import { PRETRAINED_BEST_LAP } from '../ai/pretrainedWeights.ts';
 import type { Ghost, LiveEvolution } from '../ai/LiveEvolution.ts';
@@ -491,11 +491,11 @@ export class TelemetryHUD {
   private renderRacePanel(race: Race, player: Racer): void {
     const standings = race.standings();
     const pos = standings.indexOf(player) + 1;
-    const lap = Math.min(player.kart.lap.currentLap, RACE_LAPS);
+    const lap = Math.min(player.kart.lap.currentLap, race.laps);
     const leader = standings[0].kart.lap.progress;
     this.el.race.innerHTML = `
       <div class="pos"><b>${ordinal(pos)}</b><span>/ ${race.racers.length}</span></div>
-      <div class="lapline"><span>LAP</span><b>${lap}<i>/${RACE_LAPS}</i></b><span>TIME</span><b>${fmtTime(race.raceTime)}</b></div>
+      <div class="lapline"><span>LAP</span><b>${lap}<i>/${race.laps}</i></b><span>TIME</span><b>${fmtTime(race.raceTime)}</b></div>
       <div class="lapline small"><span>LAP TIME</span><b>${fmtTime(player.kart.lap.lapTime)}</b><span>BEST</span><b>${fmtTime(player.kart.lap.bestLapTime)}</b></div>
       <ol class="standings">${standings
         .map((r, i) => {
@@ -609,7 +609,7 @@ function techHTML(): string {
         <p>Inputs: 5 lidar rays (−60°…+60°, 50 m), speed, yaw rate. Outputs: steer, throttle, hop/drift trigger. Pure <code>Float32Array</code> forward pass, zero allocations.</p>
         <h3>4 · Neuroevolution <small>offline, headless Node</small></h3>
         <p>Genetic algorithm: population 150 × 200 generations, elitism 6, tournament selection, uniform crossover, Gaussian mutation. Fitness <code>= metres + finish-time bonus + 12·mini-turbos − 10·wall hits</code>. The champion must lap 3× cleanly from every grid slot before it ships.</p>
-        <p class="callout">Generalisation: the network trained <b>only on Neon Rainbow</b>, yet laps <b>Synapse Speedway</b> and <b>Cortex Canyon</b> zero-shot. Its inputs are local lidar distances, not track positions. A multi-track fine-tune went faster, but it found an exploit: chaining micro-drifts down the straights (≈ 22 mini-turbos a lap, a.k.a. "snaking"). It was rejected as unbeatable for humans.</p>
+        <p class="callout">Generalisation: the network trained <b>only on Neon Rainbow</b>, yet laps <b>Synapse Speedway</b> and <b>Cortex Canyon</b> zero-shot. Its inputs are local lidar distances, not track positions. A multi-track fine-tune went faster, but it found an exploit: chaining micro-drifts down the straights (≈ 22 mini-turbos a lap, a.k.a. "snaking"). It was rejected as unbeatable for humans. On the wall-less <b>Void Spiral</b> the generalist fell off once or twice a race, so a specialist was fine-tuned with a fall penalty. It learned to respect the edge: 0 falls from every grid slot.</p>
         <p>Press <kbd>L</kbd> to watch the <b>same algorithm run live</b> from random weights: 20 ghost karts per generation, top 4 kept as elites, the rest bred by crossover + mutation. Usually laps within ~10 generations, then you can race the result.</p>
         <p class="callout">Nobody told the network to drift. It discovered hop-drift mini-turbos by itself (≈ 4–5 per lap), cutting lap time from 28.2 s (pure-pursuit baseline) to ${PRETRAINED_BEST_LAP.toFixed(2)} s.</p>
       </article>

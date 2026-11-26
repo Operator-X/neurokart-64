@@ -5,11 +5,11 @@
  */
 import * as THREE from 'three';
 import { SplineTrack, createProjection } from '../src/track/SplineTrack.ts';
-import { TRACKS } from '../src/track/trackLayout.ts';
+import { TRACKS, TRAINING_TRACK } from '../src/track/trackLayout.ts';
 
 let allOk = true;
 let track = new SplineTrack(600);
-for (const def of TRACKS) {
+for (const def of [...TRACKS, TRAINING_TRACK]) {
   track = new SplineTrack(600, def);
   const v = track.validate();
   console.log(`Track validation: ${def.name}`);

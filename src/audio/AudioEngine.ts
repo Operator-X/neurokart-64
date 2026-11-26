@@ -159,6 +159,12 @@ export class AudioEngine {
     if (ev & KartEvent.STAGE_UP) this.chime(k.driftStage);
     if (ev & KartEvent.BOOST) this.whoosh(k.boostStage === 2 ? 1 : 0.65);
     if (ev & KartEvent.WALL && k.lastWallImpact > 2.5) this.clank(Math.min(1, k.lastWallImpact / 14));
+    if (ev & KartEvent.FALL) {
+      // Falling whistle + distant rumble.
+      this.blip(900, 140, 1.0, 0.08, 'sine');
+      this.noiseBurst(1.0, 'lowpass', 900, 120, 1, 0.12);
+    }
+    if (ev & KartEvent.RESPAWN) [523, 784].forEach((n, i) => this.blip(n, n, 0.12, 0.05, 'triangle', 0, i * 0.07));
     if (ev & KartEvent.BUMP && k.lastBumpImpact > 2.5) this.thud(Math.min(0.18, k.lastBumpImpact / 40));
   }
 

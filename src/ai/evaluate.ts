@@ -7,7 +7,8 @@ import { NeuralAgent } from './NeuralAgent.ts';
  * Fitness = metres of spline progress
  *         + time bonus for finishing the target laps
  *         + small reward per mini-turbo (encourages genuine hop-drifting)
- *         − penalty per wall impact.
+ *         − penalty per wall impact
+ *         − 120 for falling off a wall-less track (which also ends the episode).
  */
 export interface EpisodeResult {
   fitness: number;
@@ -18,6 +19,7 @@ export interface EpisodeResult {
   wallHits: number;
   boosts: number;
   stalled: boolean;
+  fell: boolean;
 }
 
 export interface EpisodeOptions {
@@ -43,6 +45,7 @@ export function runEpisode(
   let boosts = 0;
   let checkProgress = start;
   let stalled = false;
+  let fell = false;
   const lapTimes: number[] = [];
   let step = 0;
   for (; step < maxSteps; step++) {
@@ -51,6 +54,11 @@ export function runEpisode(
     const e = kart.consumeEvents();
     if (e & KartEvent.WALL && kart.lastWallImpact > 1.5) hits++;
     if (e & KartEvent.BOOST) boosts++;
+    if (e & KartEvent.FALL) {
+      fell = true;
+      step++;
+      break;
+    }
     if (e & KartEvent.LAP) {
       lapTimes.push(kart.lap.lastLapTime);
       if (kart.lap.lapsCompleted >= opts.laps) {
@@ -72,8 +80,8 @@ export function runEpisode(
   const meters = (kart.lap.progress - start) * track.length;
   const finished = kart.lap.lapsCompleted >= opts.laps;
   const fitness =
-    meters + (finished ? (opts.maxTime - time) * 40 : 0) + boosts * 12 - hits * 10 - (stalled ? 50 : 0);
-  return { fitness, meters, laps: kart.lap.lapsCompleted, time, lapTimes, wallHits: hits, boosts, stalled };
+    meters + (finished ? (opts.maxTime - time) * 40 : 0) + boosts * 12 - hits * 10 - (stalled ? 50 : 0) - (fell ? 120 : 0);
+  return { fitness, meters, laps: kart.lap.lapsCompleted, time, lapTimes, wallHits: hits, boosts, stalled, fell };
 }
 
 /** Starting grid: 4 slots, 2 abreast, behind the start/finish line. */

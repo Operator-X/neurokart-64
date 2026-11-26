@@ -190,15 +190,38 @@ export function buildTrackMesh(track: SplineTrack): TrackVisual {
     blending: THREE.AdditiveBlending,
     toneMapped: false,
   });
-  for (const side of [-1, 1]) {
-    const lat = (hw: number) => side * (hw + cw);
-    const cols: Column[] = [
-      { lat, lift: 0.12, u: 0 },
-      { lat, lift: TRACK_WALL_HEIGHT, u: 1 },
-    ];
-    const wall = new THREE.Mesh(buildRibbon(track, cols, wallTexLen, true, 0.6), wallMat);
-    wall.renderOrder = 2;
-    group.add(wall);
+  if (track.walls) {
+    for (const side of [-1, 1]) {
+      const lat = (hw: number) => side * (hw + cw);
+      const cols: Column[] = [
+        { lat, lift: 0.12, u: 0 },
+        { lat, lift: TRACK_WALL_HEIGHT, u: 1 },
+      ];
+      const wall = new THREE.Mesh(buildRibbon(track, cols, wallTexLen, true, 0.6), wallMat);
+      wall.renderOrder = 2;
+      group.add(wall);
+    }
+  } else {
+    // Wall-less (nightmare) track: only a thin glowing danger lip marks the edge.
+    const lipMat = new THREE.MeshBasicMaterial({
+      color: 0xff2b55,
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      toneMapped: false,
+    });
+    for (const side of [-1, 1]) {
+      const lat = (hw: number) => side * (hw + cw);
+      const cols: Column[] = [
+        { lat, lift: 0.1, u: 0 },
+        { lat, lift: 0.32, u: 1 },
+      ];
+      const lip = new THREE.Mesh(buildRibbon(track, cols, wallTexLen, true, 0.6), lipMat);
+      lip.renderOrder = 2;
+      group.add(lip);
+    }
   }
 
   // --- Underside slab + glowing skirts (floating-ribbon look) --------------

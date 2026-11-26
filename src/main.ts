@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import './style.css';
 import { SplineTrack } from './track/SplineTrack.ts';
 import { buildTrackMesh, type TrackVisual } from './render/TrackMesh.ts';
-import { TRACKS, trackById, type TrackDef } from './track/trackLayout.ts';
+import { TRACKS, TRAINING_TRACK, trackById, type TrackDef } from './track/trackLayout.ts';
 import { createEnvironment } from './render/Environment.ts';
 import { RenderPipeline } from './render/RenderPipeline.ts';
 import { TrackInspector } from './ui/TrackInspector.ts';
@@ -20,7 +20,7 @@ import { NUM_INPUTS, NUM_RAYS, senseInto } from './ai/Sensors.ts';
 import { LiveEvolution, type GenerationStats } from './ai/LiveEvolution.ts';
 import { GhostView } from './render/GhostView.ts';
 import { AudioEngine } from './audio/AudioEngine.ts';
-import { PRETRAINED_BEST_LAPS } from './ai/pretrainedWeights.ts';
+import { rivalsBestLap } from './ai/brains.ts';
 import { CinematicCamera } from './render/CinematicCamera.ts';
 import { Tutorial } from './game/Tutorial.ts';
 import { MainMenu, PauseMenu, TutorialPanel, type MenuInfo, type MenuItemId } from './ui/Menus.ts';
@@ -416,14 +416,28 @@ function menuInfo(): MenuInfo {
       difficulty: def.difficulty,
       path: map.d,
       start: [map.sx, map.sy],
-      rivalsBest: PRETRAINED_BEST_LAPS[def.id] ?? 0,
+      rivalsBest: rivalsBestLap(def.id),
+      laps: def.laps ?? 3,
+      walls: def.walls !== false,
     },
   };
 }
 /** Switch circuits: rebuild the world, race, inspector and learning population. */
+/** The player's chosen race circuit (the tutorial temporarily swaps in its own). */
+let selectedTrack: TrackDef = track.def;
+
 function selectTrack(def: TrackDef, persist = true): void {
-  if (def.id === track.def.id) return;
+  selectedTrack = def;
   if (persist) store.set('track', def.id);
+  applyTrack(def);
+}
+/** Back on the selected race circuit, in the full synthwave world. */
+function ensureRaceTrack(): void {
+  env.setMode('cosmic');
+  if (track.def !== selectedTrack) applyTrack(selectedTrack);
+}
+function applyTrack(def: TrackDef): void {
+  if (def.id === track.def.id) return;
   buildWorld(def);
   inspector.dispose(scene);
   inspector = new TrackInspector(track, scene, camera, pipeline.renderer.domElement);
@@ -482,6 +496,7 @@ function enterMenu(): void {
   if (net.state !== 'idle') net.leave();
   mpOpen = false;
   refreshMP();
+  ensureRaceTrack();
   if (rosterKind !== 'default') buildRace(DEFAULT_ROSTER);
   race.setRivalBrains(null);
   race.autopilot = true;
@@ -493,6 +508,7 @@ function enterMenu(): void {
 }
 function startGrandPrix(brains: { top: Float32Array[]; label: string } | null = null): void {
   leaveMenuTo('race');
+  ensureRaceTrack();
   if (rosterKind !== 'default') buildRace(DEFAULT_ROSTER);
   race.setRivalBrains(brains?.top ?? null, brains?.label);
   hud.resultsHint = SP_HINT;
@@ -500,6 +516,8 @@ function startGrandPrix(brains: { top: Float32Array[]; label: string } | null = 
 }
 function startTutorial(): void {
   leaveMenuTo('tutorial');
+  applyTrack(TRAINING_TRACK);
+  env.setMode('training');
   buildRace(TUTORIAL_ROSTER, 'tutorial');
   tutorial = new Tutorial(track.length);
   race.reset();
@@ -512,6 +530,7 @@ function startTutorial(): void {
 }
 function openOnline(): void {
   leaveMenuTo('race');
+  ensureRaceTrack();
   if (rosterKind !== 'default') buildRace(DEFAULT_ROSTER);
   race.toGrid();
   chase.snap(player.kart, player.kart.position);
@@ -520,6 +539,7 @@ function openOnline(): void {
 }
 function openLearnFromMenu(): void {
   leaveMenuTo('race');
+  ensureRaceTrack();
   learnFromMenu = true;
   setLearn(true);
 }
@@ -678,9 +698,11 @@ pipeline.renderer.setAnimationLoop((time) => {
       tutEvents |= r.events;
       audio.events(r.events, r.kart);
       if (r.events & KartEvent.BOOST) chase.kick(r.kart.boostStage === 2 ? 1 : 0.6);
+      if (r.events & KartEvent.FALL) hud.flash('INTO THE VOID', 1.1);
+      if (r.events & KartEvent.RESPAWN) chase.snap(r.kart, r.kart.position);
       if (mode === 'race' && r.events & KartEvent.LAP && r.finishPlace === 0) {
-        audio.lapChime(r.kart.lap.lapsCompleted === 2);
-        hud.flash(r.kart.lap.lapsCompleted === 2 ? 'FINAL LAP!' : `LAP ${r.kart.lap.lapsCompleted + 1}`);
+        audio.lapChime(r.kart.lap.lapsCompleted === race.laps - 1);
+        hud.flash(r.kart.lap.lapsCompleted === race.laps - 1 ? 'FINAL LAP!' : `LAP ${r.kart.lap.lapsCompleted + 1}`);
       }
     }
     r.events = 0;

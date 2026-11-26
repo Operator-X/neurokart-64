@@ -5,7 +5,7 @@
  */
 import { SplineTrack } from '../src/track/SplineTrack.ts';
 import { TRACKS } from '../src/track/trackLayout.ts';
-import { Race, RACE_LAPS } from '../src/game/Race.ts';
+import { Race } from '../src/game/Race.ts';
 import { createInput } from '../src/physics/KartPhysics.ts';
 import { KartEvent } from '../src/physics/KartPhysics.ts';
 
@@ -35,10 +35,10 @@ for (const def of TRACKS) {
     if (++steps > 60 * 200) break;
   }
   for (const r of race.standings()) {
-    const done = r.kart.lap.lapsCompleted >= RACE_LAPS;
+    const done = r.kart.lap.lapsCompleted >= race.laps;
     ok &&= done;
     console.log(
-      `${done ? '✅' : '❌'} P${r.finishPlace || '-'} ${r.spec.name.padEnd(9)} ${r.finishTime.toFixed(2)} s  best lap ${r.kart.lap.bestLapTime.toFixed(2)}  wall hits ${r.kart.wallHits}`,
+      `${done ? '✅' : '❌'} P${r.finishPlace || '-'} ${r.spec.name.padEnd(9)} ${r.finishTime.toFixed(2)} s  best lap ${r.kart.lap.bestLapTime.toFixed(2)}  wall hits ${r.kart.wallHits}${r.kart.edgeFall ? `  falls ${r.kart.falls}` : ''}`,
     );
   }
   const times = race.racers.map((r) => r.finishTime);
