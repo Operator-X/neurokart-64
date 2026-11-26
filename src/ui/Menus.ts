@@ -223,7 +223,7 @@ export class MainMenu {
     q('tpDiff').classList.toggle('nightmare', tr.difficulty >= 4);
     this.root.querySelector('.track-pick')!.classList.toggle('nightmare', tr.difficulty >= 4);
     q('tpName').textContent = tr.name;
-    q('tpTag').textContent = tr.tagline;
+    q('tpTag').textContent = tr.tagline.replace(/^(easy|medium|hard|nightmare):\s*/i, '');
     q('tpMap').innerHTML = `<path d="${tr.path}" class="tp-road"/><path d="${tr.path}" class="tp-line"/><circle cx="${tr.start[0].toFixed(1)}" cy="${tr.start[1].toFixed(1)}" r="4" class="tp-start"/>`;
     this.setMuted(this.info.muted);
   }

@@ -277,7 +277,7 @@ function mpView(): MPView {
     trackInfo:
       settings.track === 'random'
         ? 'Rolled when the host starts the race'
-        : `${['', 'EASY', 'MEDIUM', 'HARD', 'NIGHTMARE'][trackById(settings.track).difficulty]} · ${trackById(settings.track).tagline}`,
+        : `${['', 'EASY', 'MEDIUM', 'HARD', 'NIGHTMARE'][trackById(settings.track).difficulty]} · ${trackById(settings.track).tagline.replace(/^(easy|medium|hard|nightmare):\s*/i, '')}`,
     trackNightmare: settings.track !== 'random' && trackById(settings.track).walls === false,
     laps: settings.laps === 0 ? '🎲 Random' : String(settings.laps),
     bots: settings.bots,
@@ -1000,4 +1000,4 @@ function stepLearn(evo: LiveEvolution, dt: number, elapsed: number): void {
 }
 
 // Dev-only handle for debugging from the console (stripped from production builds).
-if (import.meta.env.DEV) Object.assign(window, { __nk: { audio, get race() { return race; } } });
+if (import.meta.env.DEV) Object.assign(window, { __nk: { audio, cine, get race() { return race; } } });

@@ -27,6 +27,11 @@ export class CinematicCamera {
     this.camera = camera;
   }
 
+  /** Current shot and seconds into it (dev tooling / screenshots). */
+  get shot(): { name: Shot; t: number } {
+    return { name: SHOTS[this.shotIndex], t: this.timer };
+  }
+
   /** Start from a fresh cut (call when the menu opens). */
   reset(race: Race): void {
     this.timer = 0;
