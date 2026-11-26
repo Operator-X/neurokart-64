@@ -11,8 +11,10 @@ import { SparkSystem } from './render/Particles.ts';
 import { ChaseCamera } from './render/ChaseCamera.ts';
 import { LidarViz } from './render/LidarViz.ts';
 import { KeyboardInput } from './ui/Input.ts';
-import { TelemetryHUD } from './ui/TelemetryHUD.ts';
-import { Race, type Racer } from './game/Race.ts';
+import { TelemetryHUD, type MPView } from './ui/TelemetryHUD.ts';
+import { DEFAULT_ROSTER, Race, onlineRoster, type Racer, type RacerSpec } from './game/Race.ts';
+import { Multiplayer, roomFromURL, roomLink } from './net/Multiplayer.ts';
+import { RemoteKart, SEND_HZ, encodeKart } from './net/RemoteKart.ts';
 import { NUM_INPUTS, NUM_RAYS, senseInto } from './ai/Sensors.ts';
 import { LiveEvolution, type GenerationStats } from './ai/LiveEvolution.ts';
 import { GhostView } from './render/GhostView.ts';
@@ -33,16 +35,29 @@ const trackSpan = trackBox.getSize(new THREE.Vector3()).length();
 const env = createEnvironment(scene, center);
 const sparks = new SparkSystem(scene);
 
-// --- Race: 3 pre-trained neural rivals + the player
-const race = new Race(track);
-const meshes = race.racers.map((r) => {
-  const mesh = new KartMesh(r.spec.colors, sparks);
-  if (!r.spec.isPlayer) mesh.root.add(makeNameTag(r.spec.name, r.spec.colors.body));
-  scene.add(mesh.root);
-  return mesh;
-});
-const player = race.player!;
-const rivals = race.racers.filter((r) => !r.spec.isPlayer);
+// --- Race: 3 pre-trained neural rivals + the player (or 1v1 online: player + remote)
+let race!: Race;
+let meshes: KartMesh[] = [];
+let player!: Racer;
+let rivals: Racer[] = []; // AI-driven karts
+let remoteRacer: Racer | null = null;
+let manualFocus: Racer | null = null;
+
+function buildRace(roster: RacerSpec[]): void {
+  for (const m of meshes) scene.remove(m.root);
+  race = new Race(track, roster);
+  meshes = race.racers.map((r) => {
+    const mesh = new KartMesh(r.spec.colors, sparks);
+    if (!r.spec.isPlayer) mesh.root.add(makeNameTag(r.spec.name, r.spec.colors.body));
+    scene.add(mesh.root);
+    return mesh;
+  });
+  player = race.player!;
+  rivals = race.racers.filter((r) => !r.spec.isPlayer && !r.spec.isRemote);
+  remoteRacer = race.racers.find((r) => r.spec.isRemote) ?? null;
+  manualFocus = null;
+}
+buildRace(DEFAULT_ROSTER);
 
 const chase = new ChaseCamera(camera);
 chase.snap(player.kart, player.kart.position);
@@ -53,13 +68,12 @@ const focusLidar = new LidarViz(scene, 1);
 const playerLidar = new LidarViz(scene, 0.45);
 const playerSense = new Float32Array(NUM_INPUTS);
 const playerRays = new Float32Array(NUM_RAYS);
-let manualFocus: Racer | null = null;
 let telemetryOn = true;
 
-/** Default focus: the best-placed AI kart. */
+/** Default focus: the best-placed AI kart (online: the remote rival). */
 function focusRacer(): Racer {
   if (manualFocus) return manualFocus;
-  return race.standings().find((r) => !r.spec.isPlayer) ?? rivals[0];
+  return race.standings().find((r) => !r.spec.isPlayer && !r.spec.isRemote) ?? remoteRacer ?? player;
 }
 
 // --- UI
@@ -73,6 +87,7 @@ function startRace(): void {
 }
 function restartRace(): void {
   race.reset();
+  remote.reset();
   chase.snap(player.kart, player.kart.position);
 }
 function setTelemetry(on: boolean): void {
@@ -82,6 +97,7 @@ function setTelemetry(on: boolean): void {
   hud.setTelemetry(on);
 }
 function cycleFocus(): void {
+  if (rivals.length === 0) return;
   const cur = focusRacer();
   manualFocus = rivals[(rivals.indexOf(cur) + 1) % rivals.length];
 }
@@ -102,6 +118,10 @@ let milestone = 0; // 1 = someone completed a lap, 2 = someone finished both lap
 
 function setLearn(on: boolean): void {
   if (on === learnMode || inspector.active) return;
+  if (on && remoteRacer) {
+    hud.toast('LEAVE THE 1v1 ROOM FIRST');
+    return;
+  }
   learnMode = on;
   if (on && hud.splashVisible) hud.hideSplash();
   if (on && !evo) evo = new LiveEvolution(track);
@@ -145,7 +165,111 @@ function toggleLearnCam(): void {
   if (evo) followYaw = evo.leader().kart.yaw;
 }
 
+// --- 1v1 online (PeerJS): each side simulates its own kart, streams it at 25 Hz
+const net = new Multiplayer();
+const remote = new RemoteKart();
+let mpOpen = false;
+let copied = false;
+let epoch = 0; // race instance id, so stale snapshots from a previous race are ignored
+let sendTimer = 0;
+let sendEvents = 0;
+const SP_HINT = 'The neural net has taken your wheel. Press <kbd>Enter</kbd> to race again.';
+
+function mpView(): MPView {
+  return {
+    open: mpOpen,
+    state: net.state,
+    code: net.code,
+    link: net.code ? roomLink(net.code) : '',
+    isHost: net.isHost,
+    ping: net.ping,
+    error: net.error,
+    copied,
+  };
+}
+function refreshMP(): void {
+  hud.renderMP(mpView());
+}
+function clearRoomParam(): void {
+  if (location.search) history.replaceState(null, '', location.pathname);
+}
+function goOnline(): void {
+  if (learnMode) setLearn(false);
+  if (hud.splashVisible) hud.hideSplash();
+  buildRace(onlineRoster(net.isHost));
+  remote.reset();
+  epoch = 0;
+  chase.snap(player.kart, player.kart.position);
+  hud.resultsHint = net.isHost
+    ? 'Press <kbd>Enter</kbd> for a rematch.'
+    : 'The neural net has taken your wheel. Waiting for the host to start a rematch…';
+  mpOpen = true;
+}
+function goOffline(msg: string): void {
+  buildRace(DEFAULT_ROSTER);
+  remote.reset();
+  chase.snap(player.kart, player.kart.position);
+  hud.resultsHint = SP_HINT;
+  hud.toast(msg.toUpperCase());
+}
+net.onStateChange = () => {
+  if (net.connected && !remoteRacer) goOnline();
+  else if (!net.connected && remoteRacer) goOffline(net.error || 'Left the room');
+  refreshMP();
+};
+net.onMessage = (m) => {
+  if (m.t === 'start') {
+    epoch = m.e;
+    restartRace();
+    mpOpen = false;
+    refreshMP();
+  } else if (m.t === 's') {
+    if (m.d[20] === epoch) remote.push(m.d);
+  }
+};
+function hostStart(): void {
+  if (!net.isHost || !net.connected) return;
+  epoch++;
+  net.send({ t: 'start', e: epoch });
+  restartRace();
+  mpOpen = false;
+  refreshMP();
+}
+function mpAction(act: string): void {
+  switch (act) {
+    case 'create':
+      clearRoomParam();
+      copied = false;
+      mpOpen = true;
+      void net.host();
+      break;
+    case 'copy':
+      void navigator.clipboard?.writeText(roomLink(net.code)).then(() => {
+        copied = true;
+        refreshMP();
+      });
+      break;
+    case 'start':
+      hostStart();
+      break;
+    case 'leave':
+      clearRoomParam();
+      mpOpen = false;
+      net.leave();
+      break;
+    case 'close':
+      mpOpen = false;
+      break;
+  }
+  refreshMP();
+}
+
 const hud = new TelemetryHUD({
+  toggleMP: () => {
+    mpOpen = !mpOpen;
+    refreshMP();
+  },
+  mpAction,
   toggleTelemetry: () => setTelemetry(!telemetryOn),
   openLearn: () => setLearn(!learnMode),
   learnRace: raceEvolved,
@@ -166,6 +290,11 @@ setTelemetry(true);
 
 keyboard.on('Enter', () => {
   if (learnMode) return;
+  if (remoteRacer) {
+    if (net.isHost) hostStart();
+    else hud.toast('HOST STARTS THE RACE');
+    return;
+  }
   if (hud.splashVisible || race.phase === 'ready') startRace();
   else restartRace();
 });
@@ -175,8 +304,14 @@ keyboard.on('KeyC', () => {
   if (learnMode) toggleLearnCam();
 });
 keyboard.on('Slash', () => hud.setTechOpen(!hud.techOpen));
+keyboard.on('KeyM', () => {
+  if (learnMode || inspector.active) return;
+  mpOpen = !mpOpen;
+  refreshMP();
+});
 keyboard.on('Escape', () => {
   if (hud.techOpen) hud.setTechOpen(false);
+  else if (mpOpen) mpAction('close');
   else setLearn(false);
 });
 keyboard.on('KeyV', () => {
@@ -202,6 +337,15 @@ keyboard.on('KeyO', () => {
   }
 });
 
+// Arriving via a shared ?room=CODE link: skip the title card and join.
+const joinCode = roomFromURL();
+if (joinCode) {
+  hud.hideSplash();
+  mpOpen = true;
+  void net.join(joinCode);
+}
+refreshMP();
+
 // --- Fixed-timestep simulation with render interpolation
 const timer = new THREE.Timer();
 timer.connect(document);
@@ -217,11 +361,18 @@ pipeline.renderer.setAnimationLoop((time) => {
     return;
   }
 
+  if (remoteRacer) {
+    remote.apply(remoteRacer.kart, dt);
+    remoteRacer.events |= remote.events;
+    remote.events = 0;
+    if (remote.finishTime > 0 && remoteRacer.finishPlace === 0) race.remoteFinished(remoteRacer, remote.finishTime);
+  }
+
   accumulator += dt;
   let steps = 0;
   while (accumulator >= PHYSICS_DT && steps < 6) {
     keyboard.read(input);
-    if (inspector.active || hud.techOpen) {
+    if (inspector.active || hud.techOpen || mpOpen) {
       input.throttle = input.brake = input.steer = 0;
       input.hop = false;
     }
@@ -236,6 +387,7 @@ pipeline.renderer.setAnimationLoop((time) => {
     const mesh = meshes[r.index];
     mesh.handleEvents(r.events, r.kart);
     if (r === player) {
+      sendEvents |= r.events;
       if (r.events & KartEvent.BOOST) chase.kick(r.kart.boostStage === 2 ? 1 : 0.6);
       if (r.events & KartEvent.LAP && r.finishPlace === 0) {
         hud.flash(r.kart.lap.lapsCompleted === 2 ? 'FINAL LAP!' : `LAP ${r.kart.lap.lapsCompleted + 1}`);
@@ -245,11 +397,23 @@ pipeline.renderer.setAnimationLoop((time) => {
     mesh.update(r.kart, alpha, dt, elapsed);
   }
 
+  if (net.connected) {
+    sendTimer += dt;
+    if (sendTimer >= 1 / SEND_HZ) {
+      sendTimer %= 1 / SEND_HZ;
+      const d = encodeKart(player.kart, sendEvents, player.finishTime);
+      d.push(epoch);
+      net.send({ t: 's', d });
+      sendEvents = 0;
+    }
+  }
+
   const focus = focusRacer();
   if (telemetryOn && !inspector.active) {
     const fk = focus.kart;
-    // Before GO the agents aren't acting yet; sense anyway so the overlay is live.
-    if (race.phase === 'ready' || race.phase === 'countdown') {
+    // Before GO the agents aren't acting yet (and an online rival is human):
+    // run the net on its sensors anyway, i.e. "what our AI would do in that seat".
+    if (race.phase === 'ready' || race.phase === 'countdown' || focus.spec.isRemote) {
       senseInto(fk, focus.agent.mlp.input, focus.agent.rayDist);
       focus.agent.mlp.forward();
     }

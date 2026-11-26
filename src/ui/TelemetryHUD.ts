@@ -41,6 +41,19 @@ export interface HUDActions {
   learnSpeed(): void;
   learnCam(): void;
   learnReset(): void;
+  toggleMP(): void;
+  mpAction(act: string): void;
+}
+
+export interface MPView {
+  open: boolean;
+  state: 'idle' | 'creating' | 'waiting' | 'joining' | 'connected' | 'error';
+  code: string;
+  link: string;
+  isHost: boolean;
+  ping: number;
+  error: string;
+  copied: boolean;
 }
 
 export interface LearnViewState {
@@ -78,8 +91,11 @@ export class TelemetryHUD {
       <nav class="pills">
         <button data-el="pillT" class="pill on"><kbd>T</kbd> AI Telemetry: <b>ON</b></button>
         <button data-el="pillL" class="pill"><kbd>L</kbd> Watch AI Learn <small>10×</small></button>
+        <button data-el="pillM" class="pill"><kbd>M</kbd> 1v1 Online</button>
         <button data-el="pillQ" class="pill"><kbd>?</kbd> Tech Architecture</button>
       </nav>
+      <div class="mp-chip hidden" data-el="mpChip"></div>
+      <section class="mp" data-el="mp"></section>
 
       <section class="panel telemetry" data-el="telemetry">
         <header><span>NEURAL TELEMETRY</span><b data-el="focus">AXON</b><button class="mini" data-el="cycle" title="Switch AI kart"><kbd>V</kbd></button></header>
@@ -144,7 +160,7 @@ export class TelemetryHUD {
         <p class="lfoot"><kbd>L</kbd> back to the race</p>
       </section>
 
-      <div class="keys-hint" data-el="keys"><kbd>W A S D</kbd> drive · <kbd>Space</kbd> hop — hold + steer to drift, release for boost · <kbd>R</kbd> respawn · <kbd>Enter</kbd> restart</div>
+      <div class="keys-hint" data-el="keys"><kbd>W A S D</kbd> drive · <kbd>Space</kbd> hop — hold + steer to drift, release for boost · <kbd>R</kbd> respawn · <kbd>Enter</kbd> restart · <kbd>M</kbd> 1v1 online</div>
       <div class="lap-flash" data-el="flash"></div>
       <section class="results" data-el="results"></section>
 
@@ -179,6 +195,13 @@ export class TelemetryHUD {
     this.el.pillL.onclick = () => actions.openLearn();
     this.el.pillQ.onclick = () => actions.toggleTech();
     this.el.cycle.onclick = () => actions.cycleFocus();
+    this.el.pillM.onclick = () => actions.toggleMP();
+    this.el.mpChip.onclick = () => actions.toggleMP();
+    this.el.mp.onclick = (e) => {
+      const act = (e.target as HTMLElement).closest<HTMLElement>('[data-act]')?.dataset.act;
+      if (act) actions.mpAction(act);
+      else if (e.target === this.el.mp) actions.mpAction('close');
+    };
     this.el.lrace.onclick = () => actions.learnRace();
     this.el.lpre.onclick = () => actions.learnPretrained();
     this.el.lspeed.onclick = () => actions.learnSpeed();
@@ -233,6 +256,59 @@ export class TelemetryHUD {
     this.sparkGen = -1;
     if (on) this.el.results.classList.remove('show');
     this.resultsShown = false;
+  }
+
+  /** Text under the results table (single-player vs online rematch rules). */
+  resultsHint = 'The neural net has taken your wheel. Press <kbd>Enter</kbd> to race again.';
+
+  get mpOpen(): boolean {
+    return this.el.mp.classList.contains('show');
+  }
+
+  renderMP(v: MPView): void {
+    this.el.mp.classList.toggle('show', v.open);
+    this.el.pillM.classList.toggle('on', v.state === 'connected');
+    const chip = this.el.mpChip;
+    const live = v.state === 'connected' || v.state === 'waiting' || v.state === 'joining' || v.state === 'creating';
+    chip.classList.toggle('hidden', !live || v.open);
+    chip.innerHTML =
+      v.state === 'connected'
+        ? `<i class="dot ok"></i>1v1 · rival connected · ${Math.round(v.ping)} ms`
+        : `<i class="dot wait"></i>room ${v.code || '…'} · waiting`;
+    const close = '<button class="close" data-act="close" aria-label="Close">×</button>';
+    let body = '';
+    switch (v.state) {
+      case 'idle':
+        body = `<p class="eyebrow">Peer-to-peer · WebRTC</p><h2>Race a friend, 1v1</h2>
+          <p>Create a room and send your friend the link. Each browser simulates its own kart and streams it to the other at 25 Hz, rendered 100 ms behind with interpolation.</p>
+          <button class="lbtn primary" data-act="create">Create room</button>`;
+        break;
+      case 'creating':
+        body = `<p class="eyebrow">Peer-to-peer · WebRTC</p><h2>Creating room…</h2><p>Registering with the signalling server.</p>`;
+        break;
+      case 'waiting':
+        body = `<p class="eyebrow">Room ${v.code}</p><h2>Send this link to your friend</h2>
+          ${v.error ? `<p class="bad">${v.error}</p>` : ''}
+          <div class="linkrow"><input readonly value="${v.link}" data-act="select"/><button class="lbtn" data-act="copy">${v.copied ? 'Copied ✓' : 'Copy'}</button></div>
+          <p class="wait"><i class="dot wait"></i>Waiting for them to open it… keep this tab open.</p>
+          <button class="lbtn" data-act="leave">Close room</button>`;
+        break;
+      case 'joining':
+        body = `<p class="eyebrow">Room ${v.code}</p><h2>Joining…</h2><p class="wait"><i class="dot wait"></i>Connecting to the host.</p>
+          <button class="lbtn" data-act="leave">Cancel</button>`;
+        break;
+      case 'connected':
+        body = `<p class="eyebrow">Room ${v.code} · ${Math.round(v.ping)} ms</p><h2><i class="dot ok"></i>Rival connected</h2>
+          <p>${v.isHost ? 'You are the host. Press <kbd>Enter</kbd> (or the button) to start the countdown for both of you.' : 'The host starts the race. Get ready on the grid!'}</p>
+          ${v.isHost ? '<button class="lbtn primary" data-act="start">Start race</button>' : ''}
+          <div class="lrow"><button class="lbtn" data-act="close">Hide</button><button class="lbtn" data-act="leave">Leave room</button></div>`;
+        break;
+      case 'error':
+        body = `<p class="eyebrow">Multiplayer</p><h2>Couldn't connect</h2><p class="bad">${v.error}</p>
+          <div class="lrow"><button class="lbtn primary" data-act="create">Create a new room</button><button class="lbtn" data-act="leave">Single-player</button></div>`;
+        break;
+    }
+    this.el.mp.innerHTML = `<div class="mp-card">${close}${body}</div>`;
   }
 
   get inLearnMode(): boolean {
@@ -422,7 +498,7 @@ export class TelemetryHUD {
           const gap =
             i === 0 ? 'LEADER' : r.finishPlace ? 'FINISHED' : `+${((leader - r.kart.lap.progress) * race.track.length).toFixed(0)} m`;
           return `<li class="${r === player ? 'me' : ''}"><em style="background:${hex(r.spec.colors.body)}"></em>${r.spec.name}${
-            r.spec.isPlayer ? '' : `<u>${race.brainLabel}</u>`
+            r.spec.isPlayer ? '' : r.spec.isRemote ? '<u class="net">NET</u>' : `<u>${race.brainLabel}</u>`
           }<small>${gap}</small></li>`;
         })
         .join('')}</ol>`;
@@ -482,10 +558,11 @@ export class TelemetryHUD {
       })
       .join('');
     const p = race.player!;
+    const place = race.positionOf(p);
     this.el.results.innerHTML = `
-      <h2>${p.finishPlace === 1 ? 'VICTORY' : 'FINISH'} · ${ordinal(p.finishPlace)} PLACE</h2>
+      <h2>${place === 1 ? 'VICTORY' : 'FINISH'} · ${ordinal(place)} PLACE</h2>
       <table><thead><tr><th>Pos</th><th>Driver</th><th>Time</th><th>Best lap</th></tr></thead><tbody>${rows}</tbody></table>
-      <p>The neural net has taken your wheel. Press <kbd>Enter</kbd> to race again.</p>`;
+      <p>${this.resultsHint}</p>`;
     this.el.results.classList.add('show');
   }
 }

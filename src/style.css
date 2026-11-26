@@ -257,3 +257,25 @@ kbd {
 .lrow { display: flex; gap: 8px; margin-top: 8px; }
 .lfoot { margin: 8px 0 0; color: var(--muted); font-size: 11px; text-align: center; }
 @media (max-width: 860px) { .learn { transform: scale(0.8); transform-origin: top left; } }
+
+/* ------------------------------------------------------------ Multiplayer */
+.mp { position: absolute; inset: 0; display: grid; place-items: center; padding: 16px; background: rgba(3, 4, 10, 0.55); opacity: 0; pointer-events: none; transition: opacity 0.2s; }
+.mp.show { opacity: 1; pointer-events: auto; }
+.mp-card { position: relative; width: min(460px, 100%); padding: 22px 24px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel-solid); font: 13px/1.6 var(--sans); user-select: text; }
+.mp-card h2 { margin: 4px 0 10px; font: 900 24px/1.15 var(--sans); }
+.mp-card p { margin: 6px 0; color: #c9ccef; }
+.mp-card .close { position: absolute; top: 12px; right: 14px; width: 30px; height: 30px; border: 1px solid var(--line); border-radius: 50%; background: none; color: var(--text); font-size: 18px; line-height: 1; cursor: pointer; }
+.mp-card .linkrow { display: flex; gap: 8px; margin: 12px 0 8px; }
+.mp-card input { flex: 1; min-width: 0; padding: 8px 10px; border: 1px solid var(--cyan); border-radius: 8px; background: rgba(0, 229, 255, 0.06); color: #fff; font: 12px var(--mono); }
+.mp-card .lbtn { flex: none; }
+.mp-card .lrow .lbtn { flex: 1; }
+.mp-card .lbtn:not(.primary) { margin-top: 8px; }
+.mp-card .lrow .lbtn { margin-top: 0; }
+.mp-card .wait { color: var(--muted); }
+.dot { display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; vertical-align: middle; }
+.dot.ok { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+.dot.wait { background: var(--gold); animation: blink 1s ease-in-out infinite; }
+@keyframes blink { 50% { opacity: 0.3; } }
+.mp-chip { position: absolute; top: 56px; right: 16px; pointer-events: auto; cursor: pointer; padding: 4px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); font: 600 11px/1.6 var(--mono); }
+.mp-chip:not(.hidden) ~ .telemetry { top: 92px; }
+.race-top .standings u.net { color: var(--orange); }

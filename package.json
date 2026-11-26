@@ -13,6 +13,7 @@
     "test": "node scripts/checkTrack.ts && node scripts/physicsSmoke.ts && node scripts/raceSmoke.ts && node scripts/learnSmoke.ts"
   },
   "dependencies": {
+    "peerjs": "^1.5.5",
     "three": "^0.187.0"
   },
   "devDependencies": {

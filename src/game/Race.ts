@@ -14,6 +14,8 @@ export interface RacerSpec {
   name: string;
   colors: { body: number; accent: number; helmet: number };
   isPlayer: boolean;
+  /** Online opponent: its kart is driven by network snapshots, never simulated here. */
+  isRemote?: boolean;
   traits?: Partial<AgentTraits>;
 }
 
@@ -43,6 +45,13 @@ export const DEFAULT_ROSTER: RacerSpec[] = [
   { name: 'DENDRITE', colors: { body: 0x39ff88, accent: 0xff6a00, helmet: 0x202030 }, isPlayer: false, traits: { speedMul: 0.97, steerBias: -0.025, noise: 0.06 } },
   { name: 'YOU', colors: { body: 0xff2bd6, accent: 0x00e5ff, helmet: 0xf4f4ff }, isPlayer: true },
 ];
+
+/** 1v1 online roster. Both clients use the same order (host = grid slot 0). */
+export function onlineRoster(isHost: boolean): RacerSpec[] {
+  const me: RacerSpec = { name: 'YOU', colors: { body: 0xff2bd6, accent: 0x00e5ff, helmet: 0xf4f4ff }, isPlayer: true };
+  const rival: RacerSpec = { name: 'RIVAL', colors: { body: 0xff8a1f, accent: 0x00e5ff, helmet: 0x101020 }, isPlayer: false, isRemote: true };
+  return isHost ? [me, rival] : [rival, me];
+}
 
 export class Race {
   readonly track: SplineTrack;
@@ -137,6 +146,8 @@ export class Race {
       const k = r.kart;
       if (r.spec.isPlayer && r.finishPlace === 0) {
         Object.assign(r.input, playerInput);
+      } else if (r.spec.isRemote) {
+        continue; // state comes from the network (RemoteKart.apply)
       } else {
         r.agent.act(k, r.input, this.rand);
         if (!r.spec.isPlayer && player && this.catchUp > 0 && r.finishPlace === 0) {
@@ -159,7 +170,7 @@ export class Race {
         if (r.spec.isPlayer) this.phase = 'finished';
       }
       // Stall recovery for AI (and the auto-driven player after the finish).
-      if (!r.spec.isPlayer || r.finishPlace > 0) {
+      if (!r.spec.isRemote && (!r.spec.isPlayer || r.finishPlace > 0)) {
         r.private_stallTimer += dt;
         if (r.private_stallTimer >= 3) {
           if ((r.kart.lap.progress - r.private_stallCheck) * this.track.length < 5) r.kart.respawn();
@@ -171,10 +182,19 @@ export class Race {
     if (this.finishCount === this.racers.length) this.phase = 'finished';
   }
 
+  /** The online opponent reported crossing the line after `time` s of racing. */
+  remoteFinished(r: Racer, time: number): void {
+    if (r.finishPlace > 0 || this.phase === 'ready' || this.phase === 'countdown') return;
+    r.finishPlace = ++this.finishCount;
+    r.finishTime = time;
+    if (this.finishCount === this.racers.length) this.phase = 'finished';
+  }
+
   /** Racers ordered by race position (finished first, then by progress). */
   standings(): Racer[] {
     return [...this.racers].sort((a, b) => {
-      if (a.finishPlace && b.finishPlace) return a.finishPlace - b.finishPlace;
+      // Finish time, not arrival order: the remote's result arrives ~latency late.
+      if (a.finishPlace && b.finishPlace) return a.finishTime - b.finishTime || a.finishPlace - b.finishPlace;
       if (a.finishPlace) return -1;
       if (b.finishPlace) return 1;
       return b.kart.lap.progress - a.kart.lap.progress;
