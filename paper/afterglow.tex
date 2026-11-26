@@ -65,7 +65,7 @@ The rest of this paper moves from the system as a player sees it to the mathemat
 % =========================================================================
 \section{The game at a glance}
 
-The player races three neural rivals (\textsc{Axon}, \textsc{Synapse}, \textsc{Dendrite}) on four circuits (Table~\ref{tab:tracks}). Holding the hop button while steering starts a drift. Holding the drift charges a \emph{mini-turbo} that fires on release: orange after 0.65\,s, \textsc{Ultra} after 1.35\,s. An 8-step interactive tutorial teaches this in a blank ``Training Ground'' world, checking the player's real driving and explaining failed attempts (``released too early: wait for orange''). A telemetry panel shows the focused rival's lidar rays and live network activations. \emph{Watch AI Learn} runs neuroevolution live in the page, and \emph{Online Rooms} lets up to four browsers race through a shareable link, with AI bots filling empty slots.
+The player races three neural rivals (\textsc{Axon}, \textsc{Synapse}, \textsc{Dendrite}) on ten circuits (Table~\ref{tab:tracks}). Holding the hop button while steering starts a drift. Holding the drift charges a \emph{mini-turbo} that fires on release: orange after 0.65\,s, \textsc{Ultra} after 1.35\,s. An 8-step interactive tutorial teaches this in a blank ``Training Ground'' world, checking the player's real driving and explaining failed attempts (``released too early: wait for orange''). A telemetry panel shows the focused rival's lidar rays and live network activations. \emph{Watch AI Learn} runs neuroevolution live in the page, and \emph{Online Rooms} lets up to four browsers race through a shareable link, with AI bots filling empty slots.
 
 \begin{table}[h]
 \centering\small
@@ -77,9 +77,15 @@ Neon Rainbow Circuit & 916\,m & 10\,m & yes & climbing sweeper, infield esses, 2
 Synapse Speedway & 1171\,m & 10\,m & yes & easy: long straights, banked sweeper, chicane \\
 Cortex Canyon & 988\,m & 10\,m & yes & hard: summit hairpin, switchbacks, 17\,m plunge \\
 Void Spiral & 1753\,m & 7\,m & \textbf{no} & nightmare: 39\,m climb, 16\,m hairpins; leave the road and you fall \\
+Neon Abyss & 1100\,m & 7\,m & \textbf{no} & nightmare: switchbacks, 15.7\,m hairpins, three jumps; one only an \textsc{Ultra} clears \\
+Lumen Ring & 972\,m & 11\,m & yes & easy: wide flowing sweepers, a gentle chicane \\
+Prism Peaks & 857\,m & 10\,m & yes & medium: crests and dips, one flat-out kicker jump \\
+Spire Run & 1023\,m & 8\,m & yes & hard: 17\,m spire of switchbacks, two kickers off corners \\
+Chroma Coast & 842\,m & 10\,m & yes & medium: rhythmic S-bends and a banked carousel \\
+Vortex Gate & 1023\,m & 8\,m & yes & hard: double-hairpin gate, climbing high loop, one kicker \\
 \bottomrule
 \end{tabularx}
-\caption{The four circuits. Every layout is checked automatically for minimum corner radius, clearance between road sections, bank transitions and gradient.}
+\caption{The ten circuits. Every layout is checked automatically for minimum corner radius, clearance between road sections, bank transitions and gradient.}
 \label{tab:tracks}
 \end{table}
 
@@ -163,7 +169,13 @@ At top speed this gives a turn radius of 212\,m counter-steering ($\sigma=-1$), 
 \end{equation}
 Releasing fires a boost that raises the speed cap by 25\% for 1.1\,s (orange) or 40\% for 1.6\,s (\textsc{Ultra}).
 
-\paragraph{Barriers and the void.} If the lateral offset exceeds $w + w_{\text{curb}} - r$, the kart is pushed back inside and its outward velocity is reflected with restitution $e = 0.45$, $\mathbf v \leftarrow \mathbf v - (1+e)(\mathbf v\cdot\hat{\mathbf n})\hat{\mathbf n}$, followed by scrape friction. On wall-less Void Spiral, crossing the edge starts a ballistic fall instead. After 1.1\,s the kart respawns at the last point where it was safely on the road, with zero speed, costing about 2\,s.
+\paragraph{Barriers and the void.} If the lateral offset exceeds $w + w_{\text{curb}} - r$, the kart is pushed back inside and its outward velocity is reflected with restitution $e = 0.45$, $\mathbf v \leftarrow \mathbf v - (1+e)(\mathbf v\cdot\hat{\mathbf n})\hat{\mathbf n}$, followed by scrape friction. On wall-less tracks, crossing the edge starts a ballistic fall instead. After 1.1\,s the kart respawns at the last point where it was safely on the road, with zero speed, costing about 2\,s.
+
+\paragraph{Boost-only jumps.} Neon Abyss has a ramp that rises $h = 2.4$\,m over 11\,m, then a $g_{\text{gap}} = 41$\,m gap. At the lip the kart leaves with launch angle $\tan\theta = h/11$ and flies ballistically, so its range to the landing edge (2.4\,m lower) is
+\begin{equation}
+  R(v) = v\cos\theta \cdot \frac{v\sin\theta + \sqrt{v^2\sin^2\theta + 2 g h}}{g}.
+\end{equation}
+With $g = 22\,\mathrm{m/s^2}$: $R(31) \approx 26$\,m at top speed, $R(38.8) \approx 37$\,m with an orange boost, and $R(43.4) \approx 44$\,m with \textsc{Ultra}. The gap sits between the last two (the minimum launch speed is 40\,m/s), so only an \textsc{Ultra} clears it. Two smaller kickers ($h = 1.5$\,m, 17\,m gaps) need at least 25\,m/s, punishing anyone who lifts off. A headless test checks every jump against exactly these speeds. Hopping is disabled on the ramp so a hop cannot add the missing height. A 180$^\circ$ hairpin with the neutral drift radius sits just before it, and a missed jump respawns the kart beyond the gap so nobody gets stuck.
 
 % =========================================================================
 \section{Neural agents}
@@ -267,11 +279,14 @@ Neon Rainbow & yes & 23.6\,s & 0 & 4.7 \\
 Synapse Speedway & no & 35.5\,s & 0 & 0 \\
 Cortex Canyon & no & 26.1\,s & 0--3 & 4 \\
 Void Spiral (specialist) & fine-tuned & 44.6\,s & 0 falls & 14 \\
+Neon Abyss (specialist) & fine-tuned & 27.3\,s & 0 falls & 9 \\
 \bottomrule
 \end{tabular}
 \caption{One 113-weight policy across circuits. On Speedway it never drifts: its corners are gentle enough that drifting does not pay.}
 \label{tab:gen}
 \end{table}
+
+\paragraph{Jumping without being taught.} On Neon Abyss the generalist, which had never seen a ramp, already cleared all three jumps on every lap in one rival's race. It came out of the hairpin on an \textsc{Ultra} often enough to carry the 40\,m/s the big gap needs. The rivals with deliberate steering noise fell three times each; a specialist fine-tuned from all four grid slots now clears every jump with zero falls.
 
 \paragraph{Learning caution.} On wall-less Void Spiral the generalist fell off once or twice a race, having learned in a world where walls bounce you back. A specialist fine-tuned with the $-120$ fall penalty, starting from the generalist, completes the race with zero falls from every grid slot.
 

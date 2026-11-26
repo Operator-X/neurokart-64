@@ -31,7 +31,7 @@ kbd {
 .hidden { display: none !important; }
 
 /* ---------------------------------------------------------------- HUD shell */
-.hud { position: fixed; inset: 0; pointer-events: none; user-select: none; font: 12px/1.5 var(--mono); }
+.hud { position: fixed; inset: 0; z-index: 20; pointer-events: none; user-select: none; font: 12px/1.5 var(--mono); }
 .panel {
   border: 1px solid var(--line); border-radius: 12px; background: var(--panel);
   backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
@@ -267,7 +267,9 @@ kbd {
 @keyframes pulse { 50% { box-shadow: 0 0 40px rgba(255, 43, 214, 0.75); } }
 
 /* ------------------------------------------------------------ Main menu */
+/* Stacking: tutorial 5 < menu 10 < HUD (modals, room lobby) 20 < pause 30. */
 .menu {
+  z-index: 10;
   position: fixed; inset: 0; display: grid; grid-template-columns: minmax(340px, 440px) 1fr; align-items: center; gap: 24px;
   padding: 32px clamp(16px, 5vw, 72px); font-family: var(--sans); pointer-events: none; opacity: 0; transition: opacity 0.35s;
   background: linear-gradient(90deg, rgba(6, 7, 13, 0.92) 0%, rgba(6, 7, 13, 0.72) 30%, rgba(6, 7, 13, 0) 58%),
@@ -312,7 +314,7 @@ kbd {
 .dot.live { background: var(--bad); box-shadow: 0 0 8px var(--bad); animation: blink 1.2s ease-in-out infinite; }
 
 /* ------------------------------------------------------------ Pause */
-.pause { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(3, 4, 10, 0.6); opacity: 0; pointer-events: none; transition: opacity 0.15s; }
+.pause { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; background: rgba(3, 4, 10, 0.6); opacity: 0; pointer-events: none; transition: opacity 0.15s; }
 .pause.show { opacity: 1; pointer-events: auto; }
 .pause-card { display: grid; gap: 8px; width: 280px; padding: 22px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel-solid); font-family: var(--sans); }
 .pause-card h2 { margin: 0 0 8px; text-align: center; font: 900 28px/1 var(--sans); letter-spacing: 0.12em; text-shadow: 0 0 16px var(--pink); }
@@ -321,7 +323,7 @@ kbd {
 .pause-card button.sel { border-color: var(--pink); background: rgba(255, 43, 214, 0.14); }
 
 /* ------------------------------------------------------------ Tutorial */
-.tutorial { position: fixed; inset: 0; pointer-events: none; display: none; font-family: var(--sans); }
+.tutorial { position: fixed; inset: 0; z-index: 5; pointer-events: none; display: none; font-family: var(--sans); }
 .tutorial.show { display: block; }
 .coach {
   position: absolute; top: 16px; left: 16px; width: min(400px, calc(100vw - 32px)); padding: 14px 16px 12px; border: 1px solid var(--line); border-radius: 14px;

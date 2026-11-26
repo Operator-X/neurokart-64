@@ -4,7 +4,7 @@ A browser kart racer in which you race against neural-network AI rivals that you
 
 ## Features
 - **First-principles arcade physics**: a fixed 60 Hz step, hop-to-drift, three-stage mini-turbo charge, banked-track slope gravity and barrier restitution.
-- **Four circuits**: Neon Rainbow Circuit, Synapse Speedway (easy, fast), Cortex Canyon (hard, technical) and **Void Spiral** (NIGHTMARE: 1.75 km, narrow, *no walls*; leave the road and you fall into the void). Each is validated automatically for corner radius, clearance between road sections, banking and gradient.
+- **Ten circuits**: Lumen Ring and Synapse Speedway (easy); Neon Rainbow, Prism Peaks and Chroma Coast (medium; Peaks has a flat-out kicker jump); Cortex Canyon, Spire Run and Vortex Gate (hard; Spire and Vortex have kickers off corners); **Void Spiral** (NIGHTMARE: 1.75 km, narrow, *no walls*; leave the road and you fall into the void) and **Neon Abyss** (NIGHTMARE: no railings, switchbacks and **three jumps**. Two kickers need flat-out speed, and the big 41 m gap only clears with an ULTRA drift out of the hairpin). Each is validated automatically for corner radius, clearance between road sections, banking and gradient.
 - **Tutorial in a blank "Training Ground"**: a holodeck-style simulation room with an 8-step coach that checks your real driving.
 - **AI generalisation**: the rivals trained only on Neon Rainbow and lap the walled tracks zero-shot. Void Spiral uses a specialist fine-tuned with a fall penalty (verified 0 falls).
 - **Banked Catmull-Rom circuits**: Taubin-smoothed spline with arc-length frames. Kart-to-track projection is O(1) using a hint window and a spatial hash.

@@ -11,7 +11,7 @@
     "check:track": "node scripts/checkTrack.ts",
     "train": "node scripts/train.ts",
     "drift-feel": "node scripts/driftFeel.ts",
-    "test": "node scripts/checkTrack.ts && node scripts/physicsSmoke.ts && node scripts/raceSmoke.ts && node scripts/learnSmoke.ts"
+    "test": "node scripts/checkTrack.ts && node scripts/physicsSmoke.ts && node scripts/raceSmoke.ts && node scripts/jumpCheck.ts && node scripts/learnSmoke.ts"
   },
   "dependencies": {
     "peerjs": "^1.5.5",

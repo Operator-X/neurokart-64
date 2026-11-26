@@ -1,6 +1,7 @@
 import { DRIFT_STAGE_NAMES, type KartPhysics } from '../physics/KartPhysics.ts';
 import type { Race, Racer } from '../game/Race.ts';
 import { NUM_WEIGHTS } from '../ai/NeuralAgent.ts';
+import { TRACKS } from '../track/trackLayout.ts';
 import { PRETRAINED_BEST_LAP } from '../ai/pretrainedWeights.ts';
 import type { Ghost, LiveEvolution } from '../ai/LiveEvolution.ts';
 import { NetworkViz } from './NetworkViz.ts';
@@ -637,12 +638,15 @@ function techHTML(): string {
         <ul class="eq">
           <li>Turn rate&nbsp; <code>ω = s · ω<sub>max</sub> · f(v)</code>, &nbsp;<code>f(v) = min(1, v/6) · (1 − 0.35 v/v<sub>max</sub>)</code></li>
           <li>Hop&nbsp; <code>v<sub>y</sub> = +5.5 m/s, g = −22 m/s²</code> → 0.5 s airtime; landing with steer held locks a drift</li>
-          <li>Drift&nbsp; <code>ω = d · ω<sub>max</sub> f(v) · (0.55 + 0.45 · s·d)</code>. Velocity and chassis are decoupled by slip <code>β → ±22°</code>, so counter-steer widens the arc but never breaks the drift</li>
+          <li>Drift&nbsp; <code>ω = d · ω<sub>max</sub> f(v) · (0.55 + 0.45 · s·d)</code>. Counter-steer widens the arc to ≈ 210 m, steering in tightens it to ≈ 21 m</li>
           <li>Mini-turbo&nbsp; charge rate <code>1 + 0.3 · |s|</code>; ≥ 0.65 s → <b class="stage-1">+25 % / 1.1 s</b>, ≥ 1.35 s → <b class="stage-2">+40 % / 1.6 s</b></li>
-          <li>Barrier&nbsp; <code>v ← v − (1+e)(v·n̂)n̂</code>, <code>e = 0.45</code>, plus scrape friction</li>
+          <li>Barrier&nbsp; <code>v ← v − (1+e)(v·n̂)n̂</code>, <code>e = 0.45</code>. Wall-less tracks: leave the road and you fall, respawning ≈ 2 s later</li>
+          <li>Jumps&nbsp; a ramp's lip sets the launch angle, then ballistic flight. Range <code>R(v)</code> is tuned so kickers need ≥ 25 m/s and the Abyss gap needs ≥ 40 m/s (ULTRA only)</li>
         </ul>
-        <h3>2 · Track <small>closed centripetal Catmull-Rom</small></h3>
-        <p>Taubin-smoothed spline, 600 arc-length frames (tangent / right / normal / half-width), banked ≤ 12°. Nearest-point projection is <b>O(1)</b>: windowed search from last frame’s index, spatial-hash fallback. Progress <code>= lap + t</code> drives standings and lap anti-cheat.</p>
+        <h3>2 · Tracks <small>${TRACKS.length} circuits, closed centripetal Catmull-Rom</small></h3>
+        <p>Taubin-smoothed splines sampled into ≈ 2 m arc-length frames (tangent / right / normal / half-width), banked into corners. Nearest-point projection is <b>O(1)</b>: windowed search from last frame’s index, spatial-hash fallback. Every layout is validated automatically (corner radius, clearance between road sections, bank transitions), and every jump is tested against the speeds it demands.</p>
+        <h3>5 · Online rooms <small>WebRTC, up to 4 players</small></h3>
+        <p>The host is the hub: guests connect only to the host, which relays every kart and simulates the bots. Each human streams 25 Hz snapshots of their own kart; others render it 100 ms behind with interpolation.</p>
       </article>
 
       <article>
@@ -650,13 +654,13 @@ function techHTML(): string {
         ${mlpSVG()}
         <p>Inputs: 5 lidar rays (−60°…+60°, 50 m), speed, yaw rate. Outputs: steer, throttle, hop/drift trigger. Pure <code>Float32Array</code> forward pass, zero allocations.</p>
         <h3>4 · Neuroevolution <small>offline, headless Node</small></h3>
-        <p>Genetic algorithm: population 150 × 200 generations, elitism 6, tournament selection, uniform crossover, Gaussian mutation. Fitness <code>= metres + finish-time bonus + 12·mini-turbos − 10·wall hits</code>. The champion must lap 3× cleanly from every grid slot before it ships.</p>
-        <p class="callout">Generalisation: the network trained <b>only on Neon Rainbow</b>, yet laps <b>Synapse Speedway</b> and <b>Cortex Canyon</b> zero-shot. Its inputs are local lidar distances, not track positions. A multi-track fine-tune went faster, but it found an exploit: chaining micro-drifts down the straights (≈ 22 mini-turbos a lap, a.k.a. "snaking"). It was rejected as unbeatable for humans. On the wall-less <b>Void Spiral</b> the generalist fell off once or twice a race, so a specialist was fine-tuned with a fall penalty. It learned to respect the edge: 0 falls from every grid slot.</p>
-        <p>Press <kbd>L</kbd> to watch the <b>same algorithm run live</b> from random weights: 20 ghost karts per generation, top 4 kept as elites, the rest bred by crossover + mutation. Usually laps within ~10 generations, then you can race the result.</p>
-        <p class="callout">Nobody told the network to drift. It discovered hop-drift mini-turbos by itself (≈ 4–5 per lap), cutting lap time from 28.2 s (pure-pursuit baseline) to ${PRETRAINED_BEST_LAP.toFixed(2)} s.</p>
+        <p>Genetic algorithm: population 150, elitism, tournament selection, uniform crossover, Gaussian mutation. Fitness <code>= metres + finish bonus + 12·mini-turbos − 10·wall hits − 120·falls</code>. A champion ships only if it finishes from every grid slot.</p>
+        <p class="callout">Nobody told the network to drift. It discovered hop-drift mini-turbos by itself, cutting the lap from 28.2 s (pure-pursuit baseline) to ${PRETRAINED_BEST_LAP.toFixed(2)} s.</p>
+        <p class="callout">Generalisation: trained <b>only on Neon Rainbow</b>, the same network laps every walled track zero-shot, because its inputs are local distances, not positions. It even cleared Neon Abyss's ULTRA jump untrained. The wall-less nightmares use specialists fine-tuned with a fall penalty (0 falls from every grid slot). A multi-track fine-tune that discovered "snaking" (≈ 22 mini-turbos a lap) was rejected as unbeatable.</p>
+        <p>Press <kbd>L</kbd> to watch the <b>same algorithm run live</b> from random weights: 20 ghosts per generation, top 4 kept, the rest bred by crossover + mutation. Then race the result.</p>
       </article>
     </div>
-    <p class="foot">TypeScript · Three.js r187 · Vite · zero external assets: geometry, textures, particles all generated in code.</p>
+    <p class="foot">TypeScript · Three.js r187 · Vite · PeerJS · zero external assets: geometry, textures, particles and sound all generated in code.</p>
   </div>`;
 }
 

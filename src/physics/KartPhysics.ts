@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { SplineTrack, createProjection, type TrackProjection } from '../track/SplineTrack.ts';
+import { SplineTrack, createProjection, type TrackJump, type TrackProjection } from '../track/SplineTrack.ts';
 import { TRACK_CURB_WIDTH } from '../track/trackLayout.ts';
 import { LapTracker } from '../track/LapTracker.ts';
 
@@ -164,6 +164,8 @@ export class KartPhysics {
   /** Wall-less track: leaving the road means falling (set from the track). */
   readonly edgeFall: boolean;
   falling = false;
+  /** Ballistic flight off a ramp lip (over a jump gap). */
+  flying = false;
   fallTime = 0;
   falls = 0;
   /** Last spline t where the kart was safely on the road (respawn point). */
@@ -221,6 +223,7 @@ export class KartPhysics {
     this.wallHits = 0;
     this.falls = 0;
     this.falling = false;
+    this.flying = false;
     this.fallTime = 0;
     this.lastSafeT = this.proj.t;
     this.events = 0;
@@ -231,6 +234,7 @@ export class KartPhysics {
   respawn(): void {
     const t = this.falling ? this.lastSafeT : this.proj.t;
     this.falling = false;
+    this.flying = false;
     this.fallTime = 0;
     this.driftCharge = 0;
     this.driftStage = 0;
@@ -259,6 +263,10 @@ export class KartPhysics {
 
     if (this.falling) {
       this.stepFalling(dt);
+      return;
+    }
+    if (this.flying) {
+      this.stepFlying(input, dt);
       return;
     }
 
@@ -297,7 +305,8 @@ export class KartPhysics {
     // --- Hop
     const hopPressed = input.hop && !this.hopHeld;
     this.hopHeld = input.hop;
-    if (hopPressed && this.grounded) {
+    // No hopping on a ramp: a hop at the lip would clear the gap without a boost.
+    if (hopPressed && this.grounded && this.track.liftAt(this.proj.s) <= 0.01) {
       this.vy = tu.hopImpulse;
       this.grounded = false;
       this.events |= KartEvent.HOP;
@@ -389,6 +398,14 @@ export class KartPhysics {
     if (this.barriers) this.resolveBarrier(dt);
 
     const p = this.proj;
+    // Past a ramp lip: launch into a ballistic jump over the gap.
+    if (this.track.jumps.length > 0) {
+      const j = this.track.gapAt(p.s);
+      if (j && fs > 0) {
+        this.launch(j, fs);
+        return;
+      }
+    }
     if (this.edgeFall) {
       const edge = p.halfWidth + TRACK_CURB_WIDTH;
       if (Math.abs(p.lateral) > edge + 0.3 && this.hopHeight < 1) {
@@ -397,15 +414,79 @@ export class KartPhysics {
       }
       if (Math.abs(p.lateral) < p.halfWidth) this.lastSafeT = p.t;
     }
-    this.position.y = p.center.y + p.right.y * p.lateral + this.hopHeight;
+    this.position.y = p.center.y + p.right.y * p.lateral + this.track.liftAt(p.s) + this.hopHeight;
     this.wheelSpin += fs * dt;
 
     if (this.lap.update(p.t, dt)) this.events |= KartEvent.LAP;
   }
 
-  private startFall(): void {
+  /** Leave the lip of a ramp: the surface slope becomes the launch angle. */
+  private launch(j: TrackJump, fs: number): void {
     const p = this.proj;
-    this.position.y = p.center.y + p.right.y * p.lateral + this.hopHeight;
+    this.position.y = p.center.y + p.right.y * p.lateral + j.height;
+    this.vy = fs * j.slope;
+    this.flying = true;
+    this.grounded = false;
+    this.hopHeight = 0;
+    if (this.driftDir !== 0) this.endDrift();
+    this.events |= KartEvent.HOP;
+  }
+
+  /** In the air over a gap: gravity, slight air steering; land on the far side or fall. */
+  private stepFlying(input: KartInput, dt: number): void {
+    const tu = this.tuning;
+    this.vy -= tu.gravity * dt;
+    // Limited air control: rotate heading and velocity together.
+    const turn = this.steerSmoothed * tu.turnRate * 0.3 * dt;
+    this.steerSmoothed += (input.steer - this.steerSmoothed) * Math.min(1, dt * 11);
+    this.yaw += turn;
+    const c = Math.cos(turn);
+    const sn = Math.sin(turn);
+    const vx = this.vx * c - this.vz * sn;
+    this.vz = this.vx * sn + this.vz * c;
+    this.vx = vx;
+    this.yawRate = turn / dt;
+    this.slip *= Math.exp(-6 * dt);
+    if (this.boostTimer > 0) {
+      this.boostTimer = Math.max(0, this.boostTimer - dt);
+      if (this.boostTimer === 0) this.boostMult = 0;
+    }
+    this.position.x += this.vx * dt;
+    this.position.y += this.vy * dt;
+    this.position.z += this.vz * dt;
+    this.track.project(this.position, this.proj, this.proj.index);
+    const p = this.proj;
+    const surf = p.center.y + p.right.y * p.lateral + this.track.liftAt(p.s);
+    const j = this.track.gapAt(p.s);
+    // Fall if off the side, sunk below the gap's edge, or arriving under the landing lip.
+    const under = this.position.y < surf - (j ? 1 : 0.6);
+    if (Math.abs(p.lateral) > p.halfWidth + TRACK_CURB_WIDTH + 0.3 || under) {
+      this.startFall(j); // keeps the current height (still flagged as flying)
+      this.flying = false;
+      return;
+    }
+    if (!j && this.position.y <= surf && this.vy <= 0) {
+      this.position.y = surf;
+      this.flying = false;
+      this.grounded = true;
+      if (this.vy < -10) {
+        // Hard landing scrubs a little speed.
+        this.vx *= 0.92;
+        this.vz *= 0.92;
+      }
+      this.vy = 0;
+      this.events |= KartEvent.LAND;
+    }
+    this.forwardSpeed = this.vx * Math.cos(this.yaw) + this.vz * Math.sin(this.yaw);
+    this.lateralG = 0;
+    if (this.lap.update(p.t, dt)) this.events |= KartEvent.LAP;
+  }
+
+  private startFall(intoGap: TrackJump | null = null): void {
+    const p = this.proj;
+    // A missed jump respawns on the far side (with the fall penalty), so nobody gets stuck.
+    if (intoGap) this.lastSafeT = ((intoGap.gapEndS + 4) / this.track.length) % 1;
+    if (!this.flying) this.position.y = p.center.y + p.right.y * p.lateral + this.hopHeight;
     this.falling = true;
     this.fallTime = 0;
     this.grounded = false;

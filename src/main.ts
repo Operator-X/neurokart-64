@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import './style.css';
 import { SplineTrack } from './track/SplineTrack.ts';
 import { buildTrackMesh, type TrackVisual } from './render/TrackMesh.ts';
-import { TRACKS, TRAINING_TRACK, trackById, type TrackDef } from './track/trackLayout.ts';
+import { TRACKS, TRACKS_BY_DIFFICULTY, TRAINING_TRACK, trackById, type TrackDef } from './track/trackLayout.ts';
 import { createEnvironment } from './render/Environment.ts';
 import { RenderPipeline } from './render/RenderPipeline.ts';
 import { TrackInspector } from './ui/TrackInspector.ts';
@@ -385,7 +385,7 @@ net.onMessage = (m, from) => {
 };
 function hostSetting(act: string): void {
   if (!net.isHost) return;
-  const ids = ['random', ...TRACKS.map((t) => t.id)];
+  const ids = ['random', ...TRACKS_BY_DIFFICULTY.map((t) => t.id)];
   if (act === 'track-prev' || act === 'track-next') {
     const i = ids.indexOf(roomSettings.track);
     roomSettings.track = ids[(i + (act === 'track-next' ? 1 : ids.length - 1)) % ids.length];
@@ -517,7 +517,7 @@ function menuInfo(): MenuInfo {
     tutorialDone: store.get('tutorial') === '1',
     muted: audio.muted,
     track: {
-      index: TRACKS.indexOf(def),
+      index: TRACKS_BY_DIFFICULTY.indexOf(def),
       count: TRACKS.length,
       name: def.name,
       tagline: def.tagline,
@@ -655,8 +655,9 @@ function openLearnFromMenu(): void {
 menu.onMove = () => audio.ui('move');
 menu.onTrack = (dir: number) => {
   audio.ui('move');
-  const i = TRACKS.indexOf(track.def);
-  selectTrack(TRACKS[(i + dir + TRACKS.length) % TRACKS.length]);
+  const order = TRACKS_BY_DIFFICULTY;
+  const i = order.indexOf(track.def);
+  selectTrack(order[(i + dir + order.length) % order.length]);
 };
 menu.onMute = toggleMute;
 menu.isBlocked = () => hud.techOpen || mpOpen;

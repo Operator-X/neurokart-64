@@ -20,6 +20,17 @@ export interface TrackDef {
   walls?: boolean;
   /** Race length; defaults to 3. */
   laps?: number;
+  /** Ramp + gap jumps. `at` = (x, z) where the ramp starts; lengths in metres. */
+  jumps?: JumpDef[];
+}
+
+export interface JumpDef {
+  at: readonly [number, number];
+  rampLength: number;
+  height: number;
+  gap: number;
+  /** What it takes to clear it: flat-out top speed, or an ULTRA boost. Checked by scripts/jumpCheck.ts. */
+  needs: 'speed' | 'ultra';
 }
 
 /**
@@ -183,6 +194,164 @@ export const VOID_POINTS: TrackPoints = [
   [-72, 0, -2],
 ];
 
+/**
+ * "Neon Abyss": NIGHTMARE. No railings, and a boost-only jump: a 180° hairpin
+ * built for an ULTRA drift feeds a straight with a launch ramp and a gap. Only
+ * the ULTRA mini-turbo's extra speed clears it.
+ */
+export const ABYSS_POINTS: TrackPoints = [
+  [-80, 0, 0],
+  [0, 0, 0],
+  [80, 0, 0],
+  [112, 0, -1],
+  // The ULTRA hairpin (≈ neutral drift radius)
+  [140, 0, -3],
+  [172, 1, -16],
+  [185, 2, -48],
+  [172, 3, -80],
+  [140, 4, -93],
+  // Launch straight: ramp, gap, landing, then the second kicker
+  [90, 4, -96],
+  [40, 4, -96],
+  [-10, 4, -96],
+  [-30, 4, -97],
+  // Sharp left off the landing, switchbacks dropping south
+  [-46, 4, -104],
+  [-54, 5, -126],
+  [-34, 6, -146],
+  [6, 8, -150],
+  // Climbing S to the summit hairpin
+  [38, 10, -168],
+  [40, 12, -196],
+  [8, 13, -213],
+  [-36, 13, -207],
+  // Plunge north through zig-zag esses
+  [-70, 12, -186],
+  [-100, 10, -160],
+  [-126, 8, -126],
+  [-118, 6, -92],
+  [-146, 4, -58],
+  // Tight final curve onto the start straight
+  [-136, 2, -20],
+  [-100, 0, -4],
+];
+
+/** "Lumen Ring": EASY. Wide, flowing sweepers and one gentle chicane. */
+export const LUMEN_POINTS: TrackPoints = [
+  [-60, 0, 0],
+  [20, 0, 0],
+  [100, 0, 0],
+  [170, 1, -20],
+  [210, 2, -70],
+  [200, 3, -130],
+  [150, 4, -165],
+  [80, 4, -175],
+  [20, 3, -160],
+  [-30, 2, -178],
+  [-90, 1, -182],
+  [-150, 1, -150],
+  [-175, 0, -90],
+  [-150, 0, -30],
+  [-110, 0, -5],
+];
+
+/** "Prism Peaks": MEDIUM. A rollercoaster of crests and dips with one flat-out kicker. */
+export const PEAKS_POINTS: TrackPoints = [
+  [-50, 0, 0],
+  [30, 0, 0],
+  [110, 2, 0],
+  [150, 7, -18],
+  [170, 12, -58],
+  [152, 11, -102],
+  [110, 6, -122],
+  [62, 4, -112],
+  [22, 8, -132],
+  [4, 12, -172],
+  [-40, 14, -192],
+  [-92, 12, -182],
+  [-122, 8, -142],
+  [-116, 4, -98],
+  [-142, 2, -58],
+  [-122, 1, -20],
+  [-86, 0, -4],
+];
+
+/** "Spire Run": HARD. Narrow, climbing switchbacks, two hairpins and two kickers off corners. */
+export const SPIRE_POINTS: TrackPoints = [
+  [-40, 0, 0],
+  [40, 0, 0],
+  [100, 2, -4],
+  [142, 5, -30],
+  [152, 8, -72],
+  [124, 10, -98],
+  [86, 10, -86],
+  [62, 9, -56],
+  [24, 9, -48],
+  [-4, 11, -72],
+  [4, 13, -112],
+  [40, 15, -128],
+  [60, 16, -162],
+  [32, 17, -192],
+  [-14, 16, -184],
+  [-42, 14, -150],
+  [-76, 12, -128],
+  [-116, 10, -140],
+  [-146, 7, -110],
+  [-140, 4, -70],
+  [-150, 2, -34],
+  [-122, 0, -8],
+  [-84, 0, -2],
+];
+
+/** "Chroma Coast": MEDIUM. Rhythmic S-bends along a coastline and a big banked carousel. */
+export const COAST_POINTS: TrackPoints = [
+  [-60, 0, 0],
+  [20, 0, 0],
+  [90, 1, 0],
+  [150, 3, -15],
+  [182, 6, -52],
+  [176, 8, -98],
+  [140, 9, -128],
+  [90, 9, -132],
+  [52, 7, -112],
+  [12, 5, -122],
+  [-28, 6, -148],
+  [-78, 7, -152],
+  [-120, 5, -126],
+  [-136, 3, -88],
+  [-148, 1, -50],
+  [-126, 0, -15],
+  [-96, 0, -3],
+];
+
+/** "Vortex Gate": HARD. A double-hairpin gate, a climbing high loop and a kicker off the exit. */
+export const VORTEX_POINTS: TrackPoints = [
+  [-40, 0, 0],
+  [40, 0, 0],
+  [100, 1, -3],
+  [136, 3, -26],
+  [142, 6, -62],
+  [112, 8, -82],
+  [80, 9, -68],
+  [50, 9, -82],
+  [42, 10, -118],
+  [70, 12, -142],
+  [108, 13, -138],
+  [136, 13, -162],
+  [120, 12, -198],
+  [72, 11, -208],
+  [22, 10, -192],
+  [-20, 8, -202],
+  [-60, 7, -182],
+  [-80, 6, -146],
+  [-76, 5, -114],
+  [-98, 4, -86],
+  [-132, 3, -70],
+  [-144, 2, -36],
+  [-118, 0, -8],
+  [-80, 0, -2],
+];
+
 export const TRACKS: readonly TrackDef[] = [
   {
     id: 'rainbow',
@@ -206,6 +375,50 @@ export const TRACKS: readonly TrackDef[] = [
     points: CANYON_POINTS,
   },
   {
+    id: 'lumen',
+    name: 'Lumen Ring',
+    tagline: 'Easy: a wide, flowing ring of sweepers. Perfect for learning to drift.',
+    difficulty: 1,
+    points: LUMEN_POINTS,
+    halfWidth: 11,
+  },
+  {
+    id: 'peaks',
+    name: 'Prism Peaks',
+    tagline: 'Medium: a rollercoaster of crests and dips with one flat-out kicker.',
+    difficulty: 2,
+    points: PEAKS_POINTS,
+    jumps: [{ at: [56, 0], rampLength: 8, height: 1.5, gap: 17, needs: 'speed' }],
+  },
+  {
+    id: 'spire',
+    name: 'Spire Run',
+    tagline: 'Hard: narrow switchbacks up a 17 m spire, two hairpins, two kickers straight off the corners.',
+    difficulty: 3,
+    points: SPIRE_POINTS,
+    halfWidth: 8,
+    jumps: [
+      { at: [50, 0], rampLength: 8, height: 1.5, gap: 17, needs: 'speed' },
+      { at: [40, -49], rampLength: 8, height: 1.5, gap: 15, needs: 'speed' },
+    ],
+  },
+  {
+    id: 'coast',
+    name: 'Chroma Coast',
+    tagline: 'Medium: rhythmic S-bends along the coast and a big banked carousel. No jumps, all flow.',
+    difficulty: 2,
+    points: COAST_POINTS,
+  },
+  {
+    id: 'vortex',
+    name: 'Vortex Gate',
+    tagline: 'Hard: a double-hairpin gate, a climbing high loop, and a kicker you can only make with a clean exit.',
+    difficulty: 3,
+    points: VORTEX_POINTS,
+    halfWidth: 8,
+    jumps: [{ at: [48, 0], rampLength: 8, height: 1.5, gap: 16, needs: 'speed' }],
+  },
+  {
     id: 'void',
     name: 'Void Spiral',
     tagline: 'Narrow, 1.75 km, no walls. Climbs 39 m into the void. Leave the road and you fall.',
@@ -214,6 +427,23 @@ export const TRACKS: readonly TrackDef[] = [
     halfWidth: 7,
     walls: false,
     laps: 2,
+  },  {
+    id: 'abyss',
+    name: 'Neon Abyss',
+    tagline: 'No railings, three jumps. Two need flat-out speed; the big one only clears with an ULTRA out of the hairpin.',
+    difficulty: 4,
+    points: ABYSS_POINTS,
+    halfWidth: 7,
+    walls: false,
+    laps: 3,
+    jumps: [
+      // Flat-out kicker on the start straight: lift off and you fall short.
+      { at: [72, 0], rampLength: 8, height: 1.5, gap: 17, needs: 'speed' },
+      // The big one: only an ULTRA out of the hairpin carries enough speed.
+      { at: [104, -95.5], rampLength: 11, height: 2.4, gap: 41, needs: 'ultra' },
+      // A second kicker right after the big landing: land clean or lose it.
+      { at: [18, -96], rampLength: 8, height: 1.5, gap: 17, needs: 'speed' },
+    ],
   },
 ];
 
@@ -245,6 +475,9 @@ export const TRAINING_TRACK: TrackDef = {
     [-120, 0, 0],
   ],
 };
+
+/** Display order for pickers: easy → nightmare (stable within a difficulty). */
+export const TRACKS_BY_DIFFICULTY: readonly TrackDef[] = [...TRACKS].sort((a, b) => a.difficulty - b.difficulty);
 
 export function trackById(id: string | null | undefined): TrackDef {
   return TRACKS.find((t) => t.id === id) ?? TRACKS[0];

@@ -7,6 +7,17 @@ import {
   type TrackDef,
 } from './trackLayout.ts';
 
+/** A ramp + gap on the track, in arc-length metres. */
+export interface TrackJump {
+  rampStartS: number;
+  lipS: number;
+  gapEndS: number;
+  height: number;
+  /** Ramp slope at the lip (rise / run) = launch angle tangent. */
+  slope: number;
+  needs: 'speed' | 'ultra';
+}
+
 /**
  * SplineTrack — pure-math track model (no DOM / no rendering).
  *
@@ -93,6 +104,11 @@ export class SplineTrack {
   readonly curvature: Float32Array;
   /** Horizontal (XZ) unit right vectors, packed xz pairs — for fast 2D queries. */
   readonly rightFlat: Float32Array;
+  /** Extra surface height per sample (ramps), metres along the road normal. */
+  readonly lift: Float32Array;
+  /** 1 = no road at this sample (inside a jump gap). */
+  readonly gap: Uint8Array;
+  readonly jumps: TrackJump[] = [];
   /** Sample index found by the last lateralFast() call. */
   fastIndex = 0;
 
@@ -133,6 +149,48 @@ export class SplineTrack {
 
     this.buildFrames();
     this.buildGrid();
+    this.lift = new Float32Array(samples);
+    this.gap = new Uint8Array(samples);
+    this.buildJumps();
+  }
+
+  /** Ramps rise linearly to their lip; the gap after it has no road. */
+  private buildJumps(): void {
+    const n = this.samples;
+    for (const j of this.def.jumps ?? []) {
+      let best = 0;
+      let bestD = Infinity;
+      for (let i = 0; i < n; i++) {
+        const d = (this.pos[i * 3] - j.at[0]) ** 2 + (this.pos[i * 3 + 2] - j.at[1]) ** 2;
+        if (d < bestD) {
+          bestD = d;
+          best = i;
+        }
+      }
+      const rampStartS = best * this.ds;
+      const lipS = rampStartS + j.rampLength;
+      const gapEndS = lipS + j.gap;
+      for (let i = 0; i < n; i++) {
+        const s = i * this.ds;
+        if (s >= rampStartS && s <= lipS) this.lift[i] = (j.height * (s - rampStartS)) / j.rampLength;
+        if (s > lipS + 1e-6 && s < gapEndS - 1e-6) this.gap[i] = 1;
+      }
+      this.jumps.push({ rampStartS, lipS, gapEndS, height: j.height, slope: j.height / j.rampLength, needs: j.needs });
+    }
+  }
+
+  /** Ramp surface height at arc length s (0 off ramps). */
+  liftAt(s: number): number {
+    for (const j of this.jumps) {
+      if (s >= j.rampStartS && s <= j.lipS) return (j.height * (s - j.rampStartS)) / (j.lipS - j.rampStartS);
+    }
+    return 0;
+  }
+
+  /** The jump whose gap contains arc length s, if any. */
+  gapAt(s: number): TrackJump | null {
+    for (const j of this.jumps) if (s > j.lipS && s < j.gapEndS) return j;
+    return null;
   }
 
   // ---------------------------------------------------------------------------

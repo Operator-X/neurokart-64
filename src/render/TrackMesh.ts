@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { SplineTrack } from '../track/SplineTrack.ts';
+import type { SplineTrack, TrackJump } from '../track/SplineTrack.ts';
 import { TRACK_CURB_WIDTH, TRACK_WALL_HEIGHT } from '../track/trackLayout.ts';
 import {
   makeBannerTexture,
@@ -32,6 +32,51 @@ function rainbow(s01: number, across01: number, out: THREE.Color, light = 0.55):
   return out.setHSL(h, 0.9, light);
 }
 
+/** Neon bars across the road at a ramp's lip and its landing edge, plus a ramp face. */
+function buildJumpMarkers(track: SplineTrack, j: TrackJump): THREE.Group {
+  const g = new THREE.Group();
+  const P = new THREE.Vector3();
+  const T = new THREE.Vector3();
+  const R = new THREE.Vector3();
+  const U = new THREE.Vector3();
+  const bar = (s: number, lift: number, color: number) => {
+    const i = Math.round(s / track.ds) % track.samples;
+    track.frameAt(i, P, T, R, U);
+    const w = (track.halfWidth[i] + TRACK_CURB_WIDTH) * 2;
+    const mesh = new THREE.Mesh(
+      new THREE.BoxGeometry(0.5, 0.25, w),
+      new THREE.MeshBasicMaterial({ color, toneMapped: false }),
+    );
+    mesh.position.copy(P).addScaledVector(U, lift + 0.12);
+    mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(T, U, R));
+    g.add(mesh);
+    return { i, w };
+  };
+  const lip = bar(j.lipS, j.height, 0xffd23f);
+  bar(j.gapEndS, 0, 0x39ff88);
+  // Ramp face: a glowing wall from the lip down into the void, so the drop reads.
+  track.frameAt(lip.i, P, T, R, U);
+  const face = new THREE.Mesh(
+    new THREE.PlaneGeometry(lip.w, j.height + 0.9),
+    new THREE.MeshBasicMaterial({ color: 0xff2bd6, transparent: true, opacity: 0.35, side: THREE.DoubleSide, toneMapped: false }),
+  );
+  face.position.copy(P).addScaledVector(U, (j.height - 0.9) / 2);
+  face.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(R, U, T.clone().negate()));
+  g.add(face);
+  // Warning sign hanging over the ramp, facing oncoming karts.
+  const label = j.needs === 'ultra' ? 'ULTRA JUMP' : 'FULL SPEED';
+  const start = Math.round(j.rampStartS / track.ds) % track.samples;
+  track.frameAt(start, P, T, R, U);
+  const sign = new THREE.Mesh(
+    new THREE.PlaneGeometry(14, 1.75),
+    new THREE.MeshStandardMaterial({ map: makeBannerTexture(label), emissiveMap: makeBannerTexture(label), emissive: 0xffffff, emissiveIntensity: 0.6, side: THREE.DoubleSide }),
+  );
+  sign.position.copy(P).addScaledVector(U, 6.5);
+  sign.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(R, U, T.clone().negate()));
+  g.add(sign);
+  return g;
+}
+
 function buildRibbon(
   track: SplineTrack,
   cols: Column[],
@@ -55,12 +100,14 @@ function buildRibbon(
     track.frameAt(i, P, undefined, R, U);
     const hw = track.halfWidth[i];
     const s = r * track.ds;
+    const ramp = track.lift[i];
     for (let c = 0; c < C; c++) {
       const k = r * C + c;
       const lat = cols[c].lat(hw);
-      positions[k * 3] = P.x + R.x * lat + U.x * cols[c].lift;
-      positions[k * 3 + 1] = P.y + R.y * lat + U.y * cols[c].lift;
-      positions[k * 3 + 2] = P.z + R.z * lat + U.z * cols[c].lift;
+      const lift = cols[c].lift + ramp;
+      positions[k * 3] = P.x + R.x * lat + U.x * lift;
+      positions[k * 3 + 1] = P.y + R.y * lat + U.y * lift;
+      positions[k * 3 + 2] = P.z + R.z * lat + U.z * lift;
       uvs[k * 2] = cols[c].u;
       uvs[k * 2 + 1] = s / texLen;
       if (colors) {
@@ -74,6 +121,7 @@ function buildRibbon(
 
   const index: number[] = [];
   for (let r = 0; r < rows - 1; r++) {
+    if (track.gap[r % n] || track.gap[(r + 1) % n]) continue; // jump gap: no road
     for (let c = 0; c < C - 1; c++) {
       const a = r * C + c;
       const b = a + 1;
@@ -265,6 +313,9 @@ export function buildTrackMesh(track: SplineTrack): TrackVisual {
     );
     group.add(skirt);
   }
+
+  // --- Jump markers: glowing bars on the ramp lip and the landing edge ------
+  for (const j of track.jumps) group.add(buildJumpMarkers(track, j));
 
   // --- Start line + gantry at t = 0 ---------------------------------------
   group.add(buildStartFinish(track));
