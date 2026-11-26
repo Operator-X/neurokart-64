@@ -63,6 +63,8 @@ export class Race {
   catchUp = 1;
   /** Tag shown next to AI names ('NN' = shipped pretrained brain, 'G12' = evolved live). */
   brainLabel = 'NN';
+  /** Attract mode (main menu): the player's kart is driven by its neural net too. */
+  autopilot = false;
   private finishCount = 0;
   private readonly karts: KartPhysics[];
   private readonly rand = mulberry32(1234);
@@ -99,6 +101,19 @@ export class Race {
       r.agent.mlp.setWeights(genomes ? genomes[j++ % genomes.length] : PRETRAINED_WEIGHTS);
     }
     this.brainLabel = genomes ? label : 'NN';
+  }
+
+  /** Back to the grid, waiting for start(). */
+  toGrid(): void {
+    this.reset();
+    this.phase = 'ready';
+  }
+
+  /** Go straight to racing (attract mode / tutorial: no 3-2-1). */
+  skipCountdown(): void {
+    if (this.phase !== 'countdown' && this.phase !== 'ready') return;
+    this.phase = 'racing';
+    for (const r of this.racers) r.kart.lap.reset(r.kart.proj.t);
   }
 
   /** Begin the countdown (from the title card). */
@@ -144,7 +159,7 @@ export class Race {
 
     for (const r of this.racers) {
       const k = r.kart;
-      if (r.spec.isPlayer && r.finishPlace === 0) {
+      if (r.spec.isPlayer && r.finishPlace === 0 && !this.autopilot) {
         Object.assign(r.input, playerInput);
       } else if (r.spec.isRemote) {
         continue; // state comes from the network (RemoteKart.apply)
@@ -170,7 +185,7 @@ export class Race {
         if (r.spec.isPlayer) this.phase = 'finished';
       }
       // Stall recovery for AI (and the auto-driven player after the finish).
-      if (!r.spec.isRemote && (!r.spec.isPlayer || r.finishPlace > 0)) {
+      if (!r.spec.isRemote && (!r.spec.isPlayer || r.finishPlace > 0 || this.autopilot)) {
         r.private_stallTimer += dt;
         if (r.private_stallTimer >= 3) {
           if ((r.kart.lap.progress - r.private_stallCheck) * this.track.length < 5) r.kart.respawn();

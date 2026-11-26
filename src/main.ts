@@ -19,6 +19,9 @@ import { NUM_INPUTS, NUM_RAYS, senseInto } from './ai/Sensors.ts';
 import { LiveEvolution, type GenerationStats } from './ai/LiveEvolution.ts';
 import { GhostView } from './render/GhostView.ts';
 import { AudioEngine } from './audio/AudioEngine.ts';
+import { CinematicCamera } from './render/CinematicCamera.ts';
+import { Tutorial } from './game/Tutorial.ts';
+import { MainMenu, PauseMenu, TutorialPanel, type MenuInfo, type MenuItemId } from './ui/Menus.ts';
 
 const app = document.getElementById('app')!;
 
@@ -43,8 +46,12 @@ let player!: Racer;
 let rivals: Racer[] = []; // AI-driven karts
 let remoteRacer: Racer | null = null;
 let manualFocus: Racer | null = null;
+let meshPositions: THREE.Vector3[] = [];
+let rosterKind: 'default' | 'tutorial' | 'online' = 'default';
+const TUTORIAL_ROSTER: RacerSpec[] = DEFAULT_ROSTER.filter((r) => r.isPlayer);
 
-function buildRace(roster: RacerSpec[]): void {
+function buildRace(roster: RacerSpec[], kind: typeof rosterKind = 'default'): void {
+  rosterKind = kind;
   for (const m of meshes) scene.remove(m.root);
   race = new Race(track, roster);
   meshes = race.racers.map((r) => {
@@ -53,6 +60,7 @@ function buildRace(roster: RacerSpec[]): void {
     scene.add(mesh.root);
     return mesh;
   });
+  meshPositions = meshes.map((m) => m.root.position);
   player = race.player!;
   rivals = race.racers.filter((r) => !r.spec.isPlayer && !r.spec.isRemote);
   remoteRacer = race.racers.find((r) => r.spec.isRemote) ?? null;
@@ -82,10 +90,6 @@ const keyboard = new KeyboardInput();
 const input = createInput();
 const inspector = new TrackInspector(track, scene, camera, pipeline.renderer.domElement);
 
-function startRace(): void {
-  if (hud.splashVisible) hud.hideSplash();
-  if (race.phase === 'ready') race.start();
-}
 function restartRace(): void {
   race.reset();
   remote.reset();
@@ -124,7 +128,6 @@ function setLearn(on: boolean): void {
     return;
   }
   learnMode = on;
-  if (on && hud.splashVisible) hud.hideSplash();
   if (on && !evo) evo = new LiveEvolution(track);
   hud.setLearnMode(on);
   ghosts.visible = on;
@@ -136,6 +139,10 @@ function setLearn(on: boolean): void {
     camera.fov = 65;
     camera.updateProjectionMatrix();
     chase.snap(player.kart, player.kart.position);
+    if (learnFromMenu) {
+      learnFromMenu = false;
+      enterMenu();
+    }
   }
 }
 function onGeneration(s: GenerationStats): void {
@@ -151,15 +158,15 @@ function onGeneration(s: GenerationStats): void {
 function raceEvolved(): void {
   const last = evo?.history.at(-1);
   if (!last) return;
-  race.setRivalBrains(last.top, `G${last.generation + 1}`);
+  learnFromMenu = false;
   setLearn(false);
-  restartRace();
+  startGrandPrix({ top: last.top, label: `G${last.generation + 1}` });
   hud.toast(`GEN ${last.generation + 1} BRAINS`);
 }
 function racePretrained(): void {
-  race.setRivalBrains(null);
+  learnFromMenu = false;
   setLearn(false);
-  restartRace();
+  startGrandPrix(null);
 }
 function toggleLearnCam(): void {
   learnFollow = !learnFollow;
@@ -174,7 +181,7 @@ let copied = false;
 let epoch = 0; // race instance id, so stale snapshots from a previous race are ignored
 let sendTimer = 0;
 let sendEvents = 0;
-const SP_HINT = 'The neural net has taken your wheel. Press <kbd>Enter</kbd> to race again.';
+const SP_HINT = 'The neural net has taken your wheel. <kbd>Enter</kbd> race again · <kbd>Esc</kbd> menu';
 
 function mpView(): MPView {
   return {
@@ -195,9 +202,12 @@ function clearRoomParam(): void {
   if (location.search) history.replaceState(null, '', location.pathname);
 }
 function goOnline(): void {
-  if (learnMode) setLearn(false);
-  if (hud.splashVisible) hud.hideSplash();
-  buildRace(onlineRoster(net.isHost));
+  if (learnMode) {
+    learnFromMenu = false;
+    setLearn(false);
+  }
+  if (mode !== 'race') leaveMenuTo('race');
+  buildRace(onlineRoster(net.isHost), 'online');
   remote.reset();
   epoch = 0;
   chase.snap(player.kart, player.kart.position);
@@ -207,10 +217,12 @@ function goOnline(): void {
   mpOpen = true;
 }
 function goOffline(msg: string): void {
-  buildRace(DEFAULT_ROSTER);
-  remote.reset();
-  chase.snap(player.kart, player.kart.position);
   hud.resultsHint = SP_HINT;
+  remote.reset();
+  if (mode === 'menu') return; // enterMenu() rebuilds the attract race itself
+  buildRace(DEFAULT_ROSTER);
+  race.toGrid();
+  chase.snap(player.kart, player.kart.position);
   hud.toast(msg.toUpperCase());
 }
 net.onStateChange = () => {
@@ -257,6 +269,7 @@ function mpAction(act: string): void {
       clearRoomParam();
       mpOpen = false;
       net.leave();
+      enterMenu();
       break;
     case 'close':
       mpOpen = false;
@@ -272,7 +285,9 @@ let lastBeep = 99; // countdown number last beeped
 let finishSounded = false;
 function toggleMute(): void {
   audio.unlock();
-  hud.setMuted(audio.toggleMute());
+  const m = audio.toggleMute();
+  hud.setMuted(m);
+  menu.setMuted(m);
 }
 
 const hud = new TelemetryHUD({
@@ -296,43 +311,205 @@ const hud = new TelemetryHUD({
   },
   toggleTech: () => hud.setTechOpen(!hud.techOpen),
   cycleFocus,
-  start: startRace,
 });
 setTelemetry(true);
 hud.setMuted(audio.muted);
 
+// --- Front end: main menu (over a live attract race), pause, tutorial
+type Mode = 'menu' | 'race' | 'tutorial';
+let mode: Mode = 'menu';
+let paused = false;
+let learnFromMenu = false;
+let tutEvents = 0;
+let tutDoneSounded = false;
+const tutorial = new Tutorial(track.length);
+const cine = new CinematicCamera(camera);
+const menu = new MainMenu();
+const pause = new PauseMenu();
+const tutPanel = new TutorialPanel();
+
+const store = {
+  get(key: string): string | null {
+    try {
+      return localStorage.getItem(`neurokart.${key}`);
+    } catch {
+      return null;
+    }
+  },
+  set(key: string, value: string): void {
+    try {
+      localStorage.setItem(`neurokart.${key}`, value);
+    } catch {
+      /* storage blocked: progress just isn't remembered */
+    }
+  },
+};
+function menuInfo(): MenuInfo {
+  let pb = { race: 0, lap: 0 };
+  try {
+    pb = { ...pb, ...JSON.parse(store.get('pb') ?? '{}') };
+  } catch {
+    /* corrupt entry */
+  }
+  return { pbRace: pb.race, pbLap: pb.lap, tutorialDone: store.get('tutorial') === '1', muted: audio.muted };
+}
+function savePersonalBest(): void {
+  const info = menuInfo();
+  const raceT = player.finishTime;
+  const lap = player.kart.lap.bestLapTime;
+  const pb = {
+    race: info.pbRace > 0 ? Math.min(info.pbRace, raceT) : raceT,
+    lap: Number.isFinite(lap) ? (info.pbLap > 0 ? Math.min(info.pbLap, lap) : lap) : info.pbLap,
+  };
+  store.set('pb', JSON.stringify(pb));
+  if (pb.race === raceT && raceT < (info.pbRace || Infinity)) hud.toast('NEW PERSONAL BEST');
+}
+
+function setPaused(on: boolean): void {
+  paused = on;
+  if (on) pause.show(mode === 'tutorial' ? 'Restart tutorial' : 'Restart race');
+  else pause.hide();
+}
+function leaveMenuTo(next: Mode): void {
+  menu.hide();
+  hud.setMenuMode(false);
+  cine.release();
+  race.autopilot = false;
+  setPaused(false);
+  tutPanel.setVisible(next === 'tutorial');
+  hud.setTutorialMode(next === 'tutorial');
+  mode = next;
+}
+function enterMenu(): void {
+  mode = 'menu';
+  setPaused(false);
+  tutPanel.setVisible(false);
+  hud.setTutorialMode(false);
+  hud.setReadyHint(null);
+  if (learnMode) {
+    learnFromMenu = false;
+    setLearn(false);
+  }
+  if (net.state !== 'idle') net.leave();
+  mpOpen = false;
+  refreshMP();
+  if (rosterKind !== 'default') buildRace(DEFAULT_ROSTER);
+  race.setRivalBrains(null);
+  race.autopilot = true;
+  race.reset();
+  race.skipCountdown();
+  hud.setMenuMode(true);
+  menu.show(menuInfo());
+  cine.reset(race);
+}
+function startGrandPrix(brains: { top: Float32Array[]; label: string } | null = null): void {
+  leaveMenuTo('race');
+  if (rosterKind !== 'default') buildRace(DEFAULT_ROSTER);
+  race.setRivalBrains(brains?.top ?? null, brains?.label);
+  hud.resultsHint = SP_HINT;
+  restartRace();
+}
+function startTutorial(): void {
+  leaveMenuTo('tutorial');
+  buildRace(TUTORIAL_ROSTER, 'tutorial');
+  race.reset();
+  race.skipCountdown();
+  chase.snap(player.kart, player.kart.position);
+  tutorial.start(player.kart);
+  tutEvents = 0;
+  tutDoneSounded = false;
+  setTelemetry(true);
+}
+function openOnline(): void {
+  leaveMenuTo('race');
+  if (rosterKind !== 'default') buildRace(DEFAULT_ROSTER);
+  race.toGrid();
+  chase.snap(player.kart, player.kart.position);
+  mpOpen = true;
+  refreshMP();
+}
+function openLearnFromMenu(): void {
+  leaveMenuTo('race');
+  learnFromMenu = true;
+  setLearn(true);
+}
+
+menu.onMove = () => audio.ui('move');
+menu.onMute = toggleMute;
+menu.isBlocked = () => hud.techOpen || mpOpen;
+menu.onSelect = (id: MenuItemId) => {
+  audio.ui('select');
+  if (id === 'gp') startGrandPrix();
+  else if (id === 'tutorial') startTutorial();
+  else if (id === 'learn') openLearnFromMenu();
+  else if (id === 'online') openOnline();
+  else hud.setTechOpen(true);
+};
+pause.onAction = (a) => {
+  audio.ui(a === 'resume' ? 'back' : 'select');
+  if (a === 'resume') setPaused(false);
+  else if (a === 'menu') enterMenu();
+  else if (mode === 'tutorial') startTutorial();
+  else {
+    setPaused(false);
+    restartRace();
+  }
+};
+tutPanel.onAction = (a) => {
+  if (a === 'skip') tutorial.skip();
+  else if (a === 'gp') startGrandPrix();
+  else if (a === 'replay') startTutorial();
+  else enterMenu();
+};
+
 keyboard.on('Enter', () => {
-  if (learnMode) return;
+  if (learnMode || mode === 'menu' || paused || mpOpen || hud.techOpen) return;
+  if (mode === 'tutorial') {
+    if (tutorial.step.info && !tutorial.done) tutorial.skip();
+    return;
+  }
   if (remoteRacer) {
     if (net.isHost) hostStart();
     else hud.toast('HOST STARTS THE RACE');
     return;
   }
-  if (hud.splashVisible || race.phase === 'ready') startRace();
+  if (race.phase === 'ready') race.start();
   else restartRace();
 });
 keyboard.on('KeyT', () => setTelemetry(!telemetryOn));
-keyboard.on('KeyL', () => setLearn(!learnMode));
+keyboard.on('KeyL', () => {
+  if (mode === 'menu') menu.onSelect('learn');
+  else if (mode === 'race' && !paused) setLearn(!learnMode);
+});
 keyboard.on('KeyC', () => {
   if (learnMode) toggleLearnCam();
 });
 keyboard.on('Slash', () => hud.setTechOpen(!hud.techOpen));
 keyboard.on('KeyN', toggleMute);
 keyboard.on('KeyM', () => {
-  if (learnMode || inspector.active) return;
+  if (learnMode || inspector.active || paused || mode === 'tutorial') return;
+  if (mode === 'menu') return menu.onSelect('online');
   mpOpen = !mpOpen;
   refreshMP();
 });
 keyboard.on('Escape', () => {
   if (hud.techOpen) hud.setTechOpen(false);
   else if (mpOpen) mpAction('close');
-  else setLearn(false);
+  else if (learnMode) setLearn(false);
+  else if (inspector.active || mode === 'menu') return;
+  else if (remoteRacer) {
+    mpOpen = true; // online: the room card has "Leave room"
+    refreshMP();
+  } else {
+    audio.ui(paused ? 'back' : 'select');
+    setPaused(!paused);
+  }
 });
 keyboard.on('KeyV', () => {
-  if (!learnMode) cycleFocus();
+  if (!learnMode && mode === 'race') cycleFocus();
 });
 keyboard.on('KeyR', () => {
-  if (inspector.active || learnMode || race.phase !== 'racing') return;
+  if (inspector.active || learnMode || paused || mode === 'menu' || race.phase !== 'racing') return;
   player.kart.respawn();
   chase.snap(player.kart, player.kart.position);
 });
@@ -340,7 +517,7 @@ keyboard.on('KeyB', () => {
   pipeline.bloomEnabled = !pipeline.bloomEnabled;
 });
 keyboard.on('KeyO', () => {
-  if (learnMode) return;
+  if (learnMode || mode !== 'race' || paused) return;
   inspector.setActive(!inspector.active);
   hud.setVisible(!inspector.active);
   focusLidar.visible = playerLidar.visible = telemetryOn && !inspector.active;
@@ -351,12 +528,13 @@ keyboard.on('KeyO', () => {
   }
 });
 
-// Arriving via a shared ?room=CODE link: skip the title card and join.
+// Arriving via a shared ?room=CODE link: skip the menu and join; else main menu.
 const joinCode = roomFromURL();
 if (joinCode) {
-  hud.hideSplash();
-  mpOpen = true;
+  openOnline();
   void net.join(joinCode);
+} else {
+  enterMenu();
 }
 refreshMP();
 
@@ -375,14 +553,14 @@ pipeline.renderer.setAnimationLoop((time) => {
     return;
   }
 
-  if (remoteRacer) {
+  if (remoteRacer && !paused) {
     remote.apply(remoteRacer.kart, dt);
     remoteRacer.events |= remote.events;
     remote.events = 0;
     if (remote.finishTime > 0 && remoteRacer.finishPlace === 0) race.remoteFinished(remoteRacer, remote.finishTime);
   }
 
-  accumulator += dt;
+  accumulator = paused ? 0 : accumulator + dt;
   let steps = 0;
   while (accumulator >= PHYSICS_DT && steps < 6) {
     keyboard.read(input);
@@ -400,12 +578,13 @@ pipeline.renderer.setAnimationLoop((time) => {
   for (const r of race.racers) {
     const mesh = meshes[r.index];
     mesh.handleEvents(r.events, r.kart);
-    if (r === player) {
+    if (r === player && mode !== 'menu') {
       sendEvents |= r.events;
+      tutEvents |= r.events;
       audio.events(r.events, r.kart);
-      if (r.events & KartEvent.LAP && r.finishPlace === 0) audio.lapChime(r.kart.lap.lapsCompleted === 2);
       if (r.events & KartEvent.BOOST) chase.kick(r.kart.boostStage === 2 ? 1 : 0.6);
-      if (r.events & KartEvent.LAP && r.finishPlace === 0) {
+      if (mode === 'race' && r.events & KartEvent.LAP && r.finishPlace === 0) {
+        audio.lapChime(r.kart.lap.lapsCompleted === 2);
         hud.flash(r.kart.lap.lapsCompleted === 2 ? 'FINAL LAP!' : `LAP ${r.kart.lap.lapsCompleted + 1}`);
       }
     }
@@ -424,9 +603,43 @@ pipeline.renderer.setAnimationLoop((time) => {
     }
   }
 
+  // Attract mode loops forever.
+  if (mode === 'menu' && race.phase === 'finished') {
+    race.reset();
+    race.skipCountdown();
+  }
+
+  // Tutorial coach
+  if (mode === 'tutorial') {
+    if (!paused) {
+      tutorial.update(player.kart, tutEvents, dt);
+      tutEvents = 0;
+      if (tutorial.completedNow) audio.ui('step');
+      if (tutorial.done && !tutDoneSounded) {
+        tutDoneSounded = true;
+        store.set('tutorial', '1');
+        audio.fanfare(true);
+      }
+    }
+    tutPanel.update(tutorial);
+  }
+
+  // Ready prompt on the grid
+  hud.setReadyHint(
+    mode === 'race' && race.phase === 'ready' && !mpOpen
+      ? remoteRacer
+        ? net.isHost
+          ? 'PRESS <kbd>ENTER</kbd> TO START THE 1v1'
+          : 'WAITING FOR THE HOST TO START…'
+        : 'PRESS <kbd>ENTER</kbd> TO RACE'
+      : null,
+  );
+
   // Audio: engine/screech follow the player's kart; countdown + finish cues.
-  audio.update(player.kart);
-  if (race.phase === 'countdown') {
+  audio.update(mode === 'menu' || paused ? null : player.kart);
+  if (mode !== 'race') {
+    lastBeep = 99;
+  } else if (race.phase === 'countdown') {
     const n = Math.ceil(race.countdown);
     if (n <= 3 && n < lastBeep) audio.countdownBeep(false);
     lastBeep = n;
@@ -438,34 +651,43 @@ pipeline.renderer.setAnimationLoop((time) => {
   }
   if (player.finishPlace > 0 && !finishSounded) {
     finishSounded = true;
-    audio.fanfare(race.positionOf(player) === 1);
+    if (mode === 'race') {
+      audio.fanfare(race.positionOf(player) === 1);
+      if (!remoteRacer) savePersonalBest();
+    }
   } else if (player.finishPlace === 0) {
     finishSounded = false;
   }
 
   const focus = focusRacer();
-  if (telemetryOn && !inspector.active) {
+  const showPlayerLidar = focus !== player && mode !== 'menu';
+  playerLidar.visible = telemetryOn && !inspector.active && showPlayerLidar;
+  focusLidar.visible = telemetryOn && !inspector.active && mode !== 'menu';
+  if (telemetryOn && !inspector.active && mode !== 'menu') {
     const fk = focus.kart;
-    // Before GO the agents aren't acting yet (and an online rival is human):
-    // run the net on its sensors anyway, i.e. "what our AI would do in that seat".
-    if (race.phase === 'ready' || race.phase === 'countdown' || focus.spec.isRemote) {
-      senseInto(fk, focus.agent.mlp.input, focus.agent.rayDist);
-      focus.agent.mlp.forward();
+    // Before GO the agents aren't acting yet (and an online rival / the player
+    // in the tutorial is human): run the net on those sensors anyway, i.e.
+    // "what our AI would do in that seat".
+    if (race.phase === 'ready' || race.phase === 'countdown' || focus.spec.isRemote || (focus === player && player.finishPlace === 0)) {
+      focus.agent.observe(fk);
     }
     focusLidar.update(fk, meshes[focus.index].root.position, lerpAngle(fk.prevYaw, fk.yaw, alpha), focus.agent.rayDist);
-    senseInto(player.kart, playerSense, playerRays);
-    playerLidar.update(
-      player.kart,
-      meshes[player.index].root.position,
-      lerpAngle(player.kart.prevYaw, player.kart.yaw, alpha),
-      playerRays,
-    );
+    if (showPlayerLidar) {
+      senseInto(player.kart, playerSense, playerRays);
+      playerLidar.update(
+        player.kart,
+        meshes[player.index].root.position,
+        lerpAngle(player.kart.prevYaw, player.kart.yaw, alpha),
+        playerRays,
+      );
+    }
   }
 
   sparks.update(dt);
   if (inspector.active) inspector.update(dt);
+  else if (mode === 'menu') cine.update(race, meshPositions, dt);
   else chase.update(player.kart, meshes[player.index].root.position, dt);
-  hud.update(race, focus, dt);
+  if (mode !== 'menu') hud.update(race, focus, dt);
 
   trackVisual.update(elapsed);
   env.update(elapsed, camera);

@@ -82,6 +82,18 @@ export class NeuralAgent {
     this.traits = { ...DEFAULT_TRAITS, ...traits };
   }
 
+  /**
+   * Run the network on a kart it isn't driving (human player, online rival,
+   * karts waiting on the grid) so telemetry shows what it *would* do.
+   */
+  observe(kart: KartPhysics): void {
+    senseInto(kart, this.mlp.input, this.rayDist);
+    const o = this.mlp.forward();
+    this.steer = Math.max(-1, Math.min(1, o[0] * this.traits.steerGain + this.traits.steerBias));
+    this.throttle = (o[1] + 1) / 2;
+    this.drift = o[2] > 0;
+  }
+
   act(kart: KartPhysics, out: KartInput, rand: () => number = Math.random): KartInput {
     senseInto(kart, this.mlp.input, this.rayDist);
     const o = this.mlp.forward();

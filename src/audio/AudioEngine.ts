@@ -162,6 +162,15 @@ export class AudioEngine {
     if (ev & KartEvent.BUMP && k.lastBumpImpact > 2.5) this.thud(Math.min(0.18, k.lastBumpImpact / 40));
   }
 
+  /** Menu / tutorial interface sounds. */
+  ui(kind: 'move' | 'select' | 'step' | 'back'): void {
+    if (!this.ctx) return;
+    if (kind === 'move') this.blip(880, 990, 0.05, 0.03, 'triangle');
+    else if (kind === 'select') [660, 990].forEach((n, i) => this.blip(n, n, 0.12, 0.05, 'triangle', 0, i * 0.06));
+    else if (kind === 'back') this.blip(520, 380, 0.09, 0.04, 'triangle');
+    else [784, 988, 1175].forEach((n, i) => this.blip(n, n, 0.2, 0.06, 'sine', 0, i * 0.07));
+  }
+
   countdownBeep(go: boolean): void {
     if (!this.ctx) return;
     this.blip(go ? 1046 : 523, go ? 1046 : 523, go ? 0.5 : 0.18, 0.12, 'square', 1800);

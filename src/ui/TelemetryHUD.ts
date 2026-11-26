@@ -35,7 +35,6 @@ export interface HUDActions {
   openLearn(): void;
   toggleTech(): void;
   cycleFocus(): void;
-  start(): void;
   learnRace(): void;
   learnPretrained(): void;
   learnSpeed(): void;
@@ -168,20 +167,7 @@ export class TelemetryHUD {
 
       <section class="modal" data-el="tech">${techHTML()}</section>
 
-      <section class="splash show" data-el="splash">
-        <div class="splash-card">
-          <p class="eyebrow">Physics × Neuroevolution · in your browser</p>
-          <h1>NEUROKART <span>64</span></h1>
-          <p class="lede">A kart racer with <b>first-principles hop-drift physics</b> against three <b>neural-network rivals that taught themselves to drive</b>, and you can watch what they see and think, live.</p>
-          <ul>
-            <li><b>${NUM_WEIGHTS}</b>-weight MLP per rival · 5 lidar rays</li>
-            <li>Trained by a genetic algorithm · best lap <b>${PRETRAINED_BEST_LAP.toFixed(2)} s</b></li>
-            <li>Zero assets · every mesh, texture & spark is procedural</li>
-          </ul>
-          <button class="go" data-el="go">PRESS <kbd>ENTER</kbd> OR CLICK TO RACE</button>
-          <p class="controls"><kbd>W A S D</kbd> drive · <kbd>Space</kbd> hop, hold + steer to drift · release for a mini-turbo</p>
-        </div>
-      </section>`;
+      <div class="ready-hint" data-el="ready"></div>`;
     document.body.appendChild(this.root);
     this.root.querySelectorAll<HTMLElement>('[data-el]').forEach((n) => (this.el[n.dataset.el!] = n));
 
@@ -215,7 +201,6 @@ export class TelemetryHUD {
     this.spark.height = 70 * dpr;
     this.sparkCtx = this.spark.getContext('2d')!;
     this.sparkCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    this.el.splash.onclick = () => actions.start();
     this.el.tech.onclick = (e) => {
       if (e.target === this.el.tech || (e.target as HTMLElement).closest('.close')) actions.toggleTech();
     };
@@ -223,12 +208,23 @@ export class TelemetryHUD {
 
   // ---------------------------------------------------------------------------
 
-  get splashVisible(): boolean {
-    return this.el.splash.classList.contains('show');
+  /** Main menu up: hide the race HUD (modals stay usable). */
+  setMenuMode(on: boolean): void {
+    this.root.classList.toggle('menu-mode', on);
   }
 
-  hideSplash(): void {
-    this.el.splash.classList.remove('show');
+  setTutorialMode(on: boolean): void {
+    this.root.classList.toggle('tutorial-mode', on);
+  }
+
+  /** Persistent prompt while the grid waits (null hides it). */
+  setReadyHint(html: string | null): void {
+    const el = this.el.ready;
+    if (html === null) el.classList.remove('show');
+    else {
+      if (el.innerHTML !== html) el.innerHTML = html;
+      el.classList.add('show');
+    }
   }
 
   get techOpen(): boolean {
