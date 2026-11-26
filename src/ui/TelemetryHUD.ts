@@ -2,6 +2,7 @@ import { DRIFT_STAGE_NAMES, type KartPhysics } from '../physics/KartPhysics.ts';
 import { RACE_LAPS, type Race, type Racer } from '../game/Race.ts';
 import { NUM_WEIGHTS } from '../ai/NeuralAgent.ts';
 import { PRETRAINED_BEST_LAP } from '../ai/pretrainedWeights.ts';
+import type { Ghost, LiveEvolution } from '../ai/LiveEvolution.ts';
 import { NetworkViz } from './NetworkViz.ts';
 
 /**
@@ -35,6 +36,17 @@ export interface HUDActions {
   toggleTech(): void;
   cycleFocus(): void;
   start(): void;
+  learnRace(): void;
+  learnPretrained(): void;
+  learnSpeed(): void;
+  learnCam(): void;
+  learnReset(): void;
+}
+
+export interface LearnViewState {
+  speed: number;
+  camLabel: string;
+  pausedFor: number;
 }
 
 export class TelemetryHUD {
@@ -51,6 +63,11 @@ export class TelemetryHUD {
   private resultsShown = false;
   private prevFs = 0;
   private longG = 0;
+  private readonly spark: HTMLCanvasElement;
+  private readonly sparkCtx: CanvasRenderingContext2D;
+  private sparkGen = -1;
+  private learnGen = -1;
+  private learnMode = false;
 
   constructor(actions: HUDActions) {
     this.root = document.createElement('div');
@@ -68,7 +85,7 @@ export class TelemetryHUD {
         <header><span>NEURAL TELEMETRY</span><b data-el="focus">AXON</b><button class="mini" data-el="cycle" title="Switch AI kart"><kbd>V</kbd></button></header>
         <div class="nn-wrap" data-el="nn"></div>
         <div class="legend"><i class="pos"></i>excites <i class="neg"></i>inhibits · 5 lidar rays + speed + yaw rate → 10 tanh → 3 actions</div>
-        <header class="sub"><span>VEHICLE DYNAMICS</span><b>YOU</b></header>
+        <header class="sub"><span>VEHICLE DYNAMICS</span><b data-el="dynName">YOU</b></header>
         <div class="dyn">
           <div class="grid">
             <span>Slip angle</span><b data-el="slip">0.0°</b>
@@ -91,6 +108,40 @@ export class TelemetryHUD {
         <div class="readout"><b data-el="kmh">0</b><span>KM/H</span></div>
         </div>
         <div class="charge"><i data-el="charge"></i><em></em></div><div class="charge-label" data-el="chargeLabel">MINI-TURBO</div>
+      </section>
+
+      <section class="panel learn" data-el="learn">
+        <header><span>LIVE NEUROEVOLUTION</span><b>from random weights</b></header>
+        <div class="genrow">
+          <div class="gen"><small>GENERATION</small><b data-el="lgen">0</b></div>
+          <div class="genclock"><div class="genbar"><i data-el="lbar"></i></div><small data-el="ltime">0.0 / 60 s sim</small></div>
+        </div>
+        <div class="lgrid">
+          <span>Alive</span><b data-el="lalive">20 / 20</b>
+          <span>Leader</span><b data-el="lleader">-</b>
+          <span>Finished 2 laps</span><b data-el="lfin">0</b>
+          <span>Best fitness (last gen)</span><b data-el="lbest">-</b>
+          <span>Fastest lap so far</span><b data-el="llap">-</b>
+        </div>
+        <canvas data-el="spark" class="spark"></canvas>
+        <div class="spark-legend"><i class="best"></i>best fitness <i class="mean"></i>mean fitness · per generation</div>
+        <ol class="loop">
+          <li><b>20 brains</b> drive at once (ghosts don't collide)</li>
+          <li>fitness = metres + finish bonus + 12·mini-turbos − 10·wall hits</li>
+          <li><b class="g">top 4 survive</b> unchanged (elites)</li>
+          <li>the other 16 = <b class="c">crossover + Gaussian mutation</b></li>
+        </ol>
+        <div class="ghost-legend"><i style="background:#ff2bd6"></i>leader <i style="background:#ffd23f"></i>elite <i style="background:#00e5ff"></i>offspring <i style="background:#39ff88"></i>finished <i style="background:#3a3f66"></i>out</div>
+        <button class="lbtn primary" data-el="lrace">▶ Race this generation's best</button>
+        <div class="lrow">
+          <button class="lbtn" data-el="lspeed">Speed 10×</button>
+          <button class="lbtn" data-el="lcam"><kbd>C</kbd> Overview</button>
+        </div>
+        <div class="lrow">
+          <button class="lbtn" data-el="lreset">↺ Restart from random</button>
+          <button class="lbtn" data-el="lpre">Race pretrained</button>
+        </div>
+        <p class="lfoot"><kbd>L</kbd> back to the race</p>
       </section>
 
       <div class="keys-hint" data-el="keys"><kbd>W A S D</kbd> drive · <kbd>Space</kbd> hop — hold + steer to drift, release for boost · <kbd>R</kbd> respawn · <kbd>Enter</kbd> restart</div>
@@ -128,6 +179,16 @@ export class TelemetryHUD {
     this.el.pillL.onclick = () => actions.openLearn();
     this.el.pillQ.onclick = () => actions.toggleTech();
     this.el.cycle.onclick = () => actions.cycleFocus();
+    this.el.lrace.onclick = () => actions.learnRace();
+    this.el.lpre.onclick = () => actions.learnPretrained();
+    this.el.lspeed.onclick = () => actions.learnSpeed();
+    this.el.lcam.onclick = () => actions.learnCam();
+    this.el.lreset.onclick = () => actions.learnReset();
+    this.spark = this.el.spark as HTMLCanvasElement;
+    this.spark.width = 304 * dpr;
+    this.spark.height = 70 * dpr;
+    this.sparkCtx = this.spark.getContext('2d')!;
+    this.sparkCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
     this.el.splash.onclick = () => actions.start();
     this.el.tech.onclick = (e) => {
       if (e.target === this.el.tech || (e.target as HTMLElement).closest('.close')) actions.toggleTech();
@@ -161,6 +222,21 @@ export class TelemetryHUD {
 
   setVisible(v: boolean): void {
     this.root.classList.toggle('hidden', !v);
+  }
+
+  setLearnMode(on: boolean): void {
+    this.learnMode = on;
+    this.root.classList.toggle('learn-mode', on);
+    this.el.pillL.classList.toggle('on', on);
+    this.el.dynName.textContent = on ? 'LEADER' : 'YOU';
+    this.ggTrail.length = 0;
+    this.sparkGen = -1;
+    if (on) this.el.results.classList.remove('show');
+    this.resultsShown = false;
+  }
+
+  get inLearnMode(): boolean {
+    return this.learnMode;
   }
 
   flash(text: string, seconds = 1.6): void {
@@ -239,6 +315,99 @@ export class TelemetryHUD {
     }
   }
 
+  /** Per-frame update while "Watch AI Learn" is active. */
+  updateLearn(evo: LiveEvolution, leader: Ghost, dt: number, view: LearnViewState): void {
+    if (this.flashTimer > 0) {
+      this.flashTimer -= dt;
+      if (this.flashTimer <= 0) this.el.flash.classList.remove('show');
+    }
+    const f = this.frame++;
+    const gen = evo.generation;
+    if (gen !== this.learnGen) {
+      this.learnGen = gen;
+      this.el.lgen.textContent = String(gen + 1);
+      this.el.lgen.classList.remove('bump');
+      void this.el.lgen.offsetWidth; // restart the CSS animation
+      this.el.lgen.classList.add('bump');
+    }
+    if (f % 3 === 0) {
+      this.el.lbar.style.width = `${Math.min(100, (evo.simTime / evo.maxTime) * 100).toFixed(1)}%`;
+      this.el.ltime.textContent = view.pausedFor > 0 ? 'breeding next generation…' : `${evo.simTime.toFixed(1)} / ${evo.maxTime} s sim`;
+      this.el.lalive.textContent = `${evo.aliveCount} / ${evo.ghosts.length}`;
+      this.el.lleader.textContent = `#${leader.index + 1}${leader.elite ? ' ◆' : ''} · ${evo.meters(leader).toFixed(0)} m`;
+      this.el.lfin.textContent = String(evo.ghosts.filter((g) => g.finished).length);
+      const last = evo.history.at(-1);
+      this.el.lbest.textContent = last ? `${last.best.toFixed(0)} (gen ${last.generation + 1})` : '-';
+      this.el.llap.textContent = Number.isFinite(evo.bestLapEver) ? `${fmtTime(evo.bestLapEver)}` : '-';
+      const btn = this.el.lrace as HTMLButtonElement;
+      btn.disabled = !last;
+      btn.textContent = last ? `▶ Race generation ${last.generation + 1}'s best` : '▶ Race best (after gen 1)';
+      this.el.lspeed.textContent = `Speed ${view.speed}×`;
+      this.el.lcam.innerHTML = `<kbd>C</kbd> ${view.camLabel}`;
+    }
+    if (evo.history.length !== this.sparkGen) {
+      this.sparkGen = evo.history.length;
+      this.drawSpark(evo);
+    }
+    if (this.telemetryOn && f % 2 === 0) {
+      this.nn.draw(leader.agent);
+      this.el.focus.textContent = `GHOST #${leader.index + 1}`;
+      this.el.focus.style.color = leader.elite ? '#ffd23f' : '#ff2bd6';
+      this.longG = 0;
+      this.renderDynamics(leader.kart);
+    }
+  }
+
+  private drawSpark(evo: LiveEvolution): void {
+    const ctx = this.sparkCtx;
+    const W = 304;
+    const H = 70;
+    ctx.clearRect(0, 0, W, H);
+    ctx.strokeStyle = 'rgba(140,150,255,0.18)';
+    ctx.lineWidth = 1;
+    for (let i = 1; i < 4; i++) {
+      ctx.beginPath();
+      ctx.moveTo(0, (H * i) / 4);
+      ctx.lineTo(W, (H * i) / 4);
+      ctx.stroke();
+    }
+    const h = evo.history;
+    ctx.fillStyle = '#8d92c9';
+    ctx.font = '9px ui-monospace, monospace';
+    if (h.length === 0) {
+      ctx.fillText('waiting for generation 1…', 6, H / 2 + 3);
+      return;
+    }
+    const maxV = Math.max(100, ...h.map((s) => s.best)) * 1.08;
+    const n = Math.max(h.length, 10);
+    const x = (i: number) => 4 + (i / (n - 1)) * (W - 8);
+    const y = (v: number) => H - 4 - (Math.max(0, v) / maxV) * (H - 12);
+    const line = (key: 'best' | 'mean', color: string, width: number) => {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      h.forEach((s, i) => (i ? ctx.lineTo(x(i), y(s[key])) : ctx.moveTo(x(i), y(s[key]))));
+      ctx.stroke();
+    };
+    // area under best
+    ctx.fillStyle = 'rgba(255,43,214,0.12)';
+    ctx.beginPath();
+    ctx.moveTo(x(0), H);
+    h.forEach((s, i) => ctx.lineTo(x(i), y(s.best)));
+    ctx.lineTo(x(h.length - 1), H);
+    ctx.fill();
+    line('mean', '#00e5ff', 1.2);
+    line('best', '#ff2bd6', 2);
+    const lastS = h[h.length - 1];
+    ctx.fillStyle = '#ff2bd6';
+    ctx.beginPath();
+    ctx.arc(x(h.length - 1), y(lastS.best), 2.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#8d92c9';
+    ctx.fillText(maxV.toFixed(0), 4, 10);
+    ctx.fillText(`gen ${h.length}`, W - 44, H - 6);
+  }
+
   private renderRacePanel(race: Race, player: Racer): void {
     const standings = race.standings();
     const pos = standings.indexOf(player) + 1;
@@ -253,7 +422,7 @@ export class TelemetryHUD {
           const gap =
             i === 0 ? 'LEADER' : r.finishPlace ? 'FINISHED' : `+${((leader - r.kart.lap.progress) * race.track.length).toFixed(0)} m`;
           return `<li class="${r === player ? 'me' : ''}"><em style="background:${hex(r.spec.colors.body)}"></em>${r.spec.name}${
-            r.spec.isPlayer ? '' : '<u>NN</u>'
+            r.spec.isPlayer ? '' : `<u>${race.brainLabel}</u>`
           }<small>${gap}</small></li>`;
         })
         .join('')}</ol>`;
@@ -359,6 +528,7 @@ function techHTML(): string {
         <p>Inputs: 5 lidar rays (−60°…+60°, 50 m), speed, yaw rate. Outputs: steer, throttle, hop/drift trigger. Pure <code>Float32Array</code> forward pass, zero allocations.</p>
         <h3>4 · Neuroevolution <small>offline, headless Node</small></h3>
         <p>Genetic algorithm: population 150 × 200 generations, elitism 6, tournament selection, uniform crossover, Gaussian mutation. Fitness <code>= metres + finish-time bonus + 12·mini-turbos − 10·wall hits</code>. The champion must lap 3× cleanly from every grid slot before it ships.</p>
+        <p>Press <kbd>L</kbd> to watch the <b>same algorithm run live</b> from random weights: 20 ghost karts per generation, top 4 kept as elites, the rest bred by crossover + mutation. Usually laps within ~10 generations, then you can race the result.</p>
         <p class="callout">Nobody told the network to drift. It discovered hop-drift mini-turbos by itself (≈ 4 per lap), cutting lap time from 28.2 s (pure-pursuit baseline) to ${PRETRAINED_BEST_LAP.toFixed(2)} s.</p>
       </article>
     </div>

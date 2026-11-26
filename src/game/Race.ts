@@ -52,6 +52,8 @@ export class Race {
   raceTime = 0;
   /** Rubber-band strength (0 = off). Gently keeps AI near the player. */
   catchUp = 1;
+  /** Tag shown next to AI names ('NN' = shipped pretrained brain, 'G12' = evolved live). */
+  brainLabel = 'NN';
   private finishCount = 0;
   private readonly karts: KartPhysics[];
   private readonly rand = mulberry32(1234);
@@ -75,6 +77,19 @@ export class Race {
     this.baseMaxSpeed = this.racers.map((r) => r.kart.tuning.maxSpeed * (r.agent.traits.speedMul ?? 1));
     this.reset();
     this.phase = 'ready'; // wait on the grid until start()
+  }
+
+  /**
+   * Swap the rivals' brains: pass genomes (best first; reused round-robin) to
+   * race brains evolved in "Watch AI Learn", or null for the pretrained ones.
+   */
+  setRivalBrains(genomes: ArrayLike<number>[] | null, label = 'NN'): void {
+    let j = 0;
+    for (const r of this.racers) {
+      if (r.spec.isPlayer) continue;
+      r.agent.mlp.setWeights(genomes ? genomes[j++ % genomes.length] : PRETRAINED_WEIGHTS);
+    }
+    this.brainLabel = genomes ? label : 'NN';
   }
 
   /** Begin the countdown (from the title card). */

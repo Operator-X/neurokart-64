@@ -14,6 +14,8 @@ import { KeyboardInput } from './ui/Input.ts';
 import { TelemetryHUD } from './ui/TelemetryHUD.ts';
 import { Race, type Racer } from './game/Race.ts';
 import { NUM_INPUTS, NUM_RAYS, senseInto } from './ai/Sensors.ts';
+import { LiveEvolution, type GenerationStats } from './ai/LiveEvolution.ts';
+import { GhostView } from './render/GhostView.ts';
 
 const app = document.getElementById('app')!;
 
@@ -25,7 +27,9 @@ const pipeline = new RenderPipeline(app, scene, camera);
 const track = new SplineTrack(600);
 const trackVisual = buildTrackMesh(track);
 scene.add(trackVisual.group);
-const center = new THREE.Box3().setFromObject(trackVisual.group).getCenter(new THREE.Vector3());
+const trackBox = new THREE.Box3().setFromObject(trackVisual.group);
+const center = trackBox.getCenter(new THREE.Vector3());
+const trackSpan = trackBox.getSize(new THREE.Vector3()).length();
 const env = createEnvironment(scene, center);
 const sparks = new SparkSystem(scene);
 
@@ -74,7 +78,7 @@ function restartRace(): void {
 function setTelemetry(on: boolean): void {
   telemetryOn = on;
   focusLidar.visible = on;
-  playerLidar.visible = on;
+  playerLidar.visible = on && !learnMode;
   hud.setTelemetry(on);
 }
 function cycleFocus(): void {
@@ -82,9 +86,78 @@ function cycleFocus(): void {
   manualFocus = rivals[(rivals.indexOf(cur) + 1) % rivals.length];
 }
 
+// --- "Watch AI Learn": live neuroevolution of 20 ghost karts
+const SPEEDS = [1, 10, 40];
+let evo: LiveEvolution | null = null; // created on first open
+const ghosts = new GhostView(20);
+scene.add(ghosts.group);
+let learnMode = false;
+let learnSpeed = 10;
+let learnFollow = false;
+let learnAcc = 0;
+let genPause = 0;
+let camAngle = -0.6;
+let followYaw = 0;
+let milestone = 0; // 1 = someone completed a lap, 2 = someone finished both laps
+
+function setLearn(on: boolean): void {
+  if (on === learnMode || inspector.active) return;
+  learnMode = on;
+  if (on && hud.splashVisible) hud.hideSplash();
+  if (on && !evo) evo = new LiveEvolution(track);
+  hud.setLearnMode(on);
+  ghosts.visible = on;
+  for (const m of meshes) m.root.visible = !on;
+  playerLidar.visible = telemetryOn && !on;
+  if (on) {
+    followYaw = evo!.leader().kart.yaw;
+  } else {
+    camera.fov = 65;
+    camera.updateProjectionMatrix();
+    chase.snap(player.kart, player.kart.position);
+  }
+}
+function onGeneration(s: GenerationStats): void {
+  ghosts.resetTrails();
+  if (milestone < 2 && s.finishers > 0) {
+    milestone = 2;
+    hud.flash(`GEN ${s.generation + 1}: FIRST FINISH`, 1.8);
+  } else if (milestone < 1 && s.bestLaps > 0) {
+    milestone = 1;
+    hud.flash(`GEN ${s.generation + 1}: FIRST LAP`, 1.8);
+  }
+}
+function raceEvolved(): void {
+  const last = evo?.history.at(-1);
+  if (!last) return;
+  race.setRivalBrains(last.top, `G${last.generation + 1}`);
+  setLearn(false);
+  restartRace();
+  hud.toast(`GEN ${last.generation + 1} BRAINS`);
+}
+function racePretrained(): void {
+  race.setRivalBrains(null);
+  setLearn(false);
+  restartRace();
+}
+function toggleLearnCam(): void {
+  learnFollow = !learnFollow;
+  if (evo) followYaw = evo.leader().kart.yaw;
+}
+
 const hud = new TelemetryHUD({
   toggleTelemetry: () => setTelemetry(!telemetryOn),
-  openLearn: () => hud.toast('LIVE NEUROEVOLUTION: COMING SOON'),
+  openLearn: () => setLearn(!learnMode),
+  learnRace: raceEvolved,
+  learnPretrained: racePretrained,
+  learnSpeed: () => (learnSpeed = SPEEDS[(SPEEDS.indexOf(learnSpeed) + 1) % SPEEDS.length]),
+  learnCam: toggleLearnCam,
+  learnReset: () => {
+    evo?.reset();
+    ghosts.resetTrails();
+    milestone = 0;
+    genPause = 0;
+  },
   toggleTech: () => hud.setTechOpen(!hud.techOpen),
   cycleFocus,
   start: startRace,
@@ -92,16 +165,25 @@ const hud = new TelemetryHUD({
 setTelemetry(true);
 
 keyboard.on('Enter', () => {
+  if (learnMode) return;
   if (hud.splashVisible || race.phase === 'ready') startRace();
   else restartRace();
 });
 keyboard.on('KeyT', () => setTelemetry(!telemetryOn));
-keyboard.on('KeyL', () => hud.toast('LIVE NEUROEVOLUTION: COMING SOON'));
+keyboard.on('KeyL', () => setLearn(!learnMode));
+keyboard.on('KeyC', () => {
+  if (learnMode) toggleLearnCam();
+});
 keyboard.on('Slash', () => hud.setTechOpen(!hud.techOpen));
-keyboard.on('Escape', () => hud.setTechOpen(false));
-keyboard.on('KeyV', cycleFocus);
+keyboard.on('Escape', () => {
+  if (hud.techOpen) hud.setTechOpen(false);
+  else setLearn(false);
+});
+keyboard.on('KeyV', () => {
+  if (!learnMode) cycleFocus();
+});
 keyboard.on('KeyR', () => {
-  if (inspector.active || race.phase !== 'racing') return;
+  if (inspector.active || learnMode || race.phase !== 'racing') return;
   player.kart.respawn();
   chase.snap(player.kart, player.kart.position);
 });
@@ -109,6 +191,7 @@ keyboard.on('KeyB', () => {
   pipeline.bloomEnabled = !pipeline.bloomEnabled;
 });
 keyboard.on('KeyO', () => {
+  if (learnMode) return;
   inspector.setActive(!inspector.active);
   hud.setVisible(!inspector.active);
   focusLidar.visible = playerLidar.visible = telemetryOn && !inspector.active;
@@ -128,6 +211,11 @@ pipeline.renderer.setAnimationLoop((time) => {
   timer.update(time);
   const dt = Math.min(timer.getDelta(), 0.1);
   const elapsed = timer.getElapsed();
+
+  if (learnMode && evo) {
+    stepLearn(evo, dt, elapsed);
+    return;
+  }
 
   accumulator += dt;
   let steps = 0;
@@ -184,3 +272,66 @@ pipeline.renderer.setAnimationLoop((time) => {
   env.update(elapsed, camera);
   pipeline.render();
 });
+
+/** One render frame of "Watch AI Learn" (the race is paused meanwhile). */
+function stepLearn(evo: LiveEvolution, dt: number, elapsed: number): void {
+  if (genPause > 0) {
+    genPause -= dt;
+  } else {
+    learnAcc += dt * learnSpeed;
+    const t0 = performance.now();
+    while (learnAcc >= PHYSICS_DT) {
+      learnAcc -= PHYSICS_DT;
+      const stats = evo.step();
+      if (stats) {
+        onGeneration(stats);
+        genPause = 0.6;
+        learnAcc = 0;
+        break;
+      }
+      if (performance.now() - t0 > 10) {
+        learnAcc = 0; // CPU budget: never let the sim starve rendering
+        break;
+      }
+    }
+  }
+  const leader = evo.leader();
+  ghosts.update(evo, leader);
+  if (telemetryOn) {
+    const k = leader.kart;
+    focusLidar.update(k, k.position, k.yaw, leader.agent.rayDist);
+  }
+
+  if (learnFollow) {
+    // Rigidly attached (a spring can't keep up at 10–40× sim speed); only the
+    // heading is smoothed so leader swaps and drifts don't whip the view.
+    const k = leader.kart;
+    followYaw = lerpAngle(followYaw, k.yaw, 1 - Math.exp(-dt * 3));
+    const cx = Math.cos(followYaw);
+    const cz = Math.sin(followYaw);
+    camera.position.set(k.position.x - cx * 15, k.position.y + 7.5, k.position.z - cz * 15);
+    camera.lookAt(k.position.x + cx * 8, k.position.y + 1, k.position.z + cz * 8);
+    if (camera.fov !== 62) {
+      camera.fov = 62;
+      camera.updateProjectionMatrix();
+    }
+  } else {
+    camAngle += dt * 0.04;
+    const r = trackSpan * 0.32;
+    camera.position.set(center.x + Math.cos(camAngle) * r, center.y + trackSpan * 0.86, center.z + Math.sin(camAngle) * r);
+    camera.lookAt(center);
+    if (camera.fov !== 50) {
+      camera.fov = 50;
+      camera.updateProjectionMatrix();
+    }
+  }
+  hud.updateLearn(evo, leader, dt, {
+    speed: learnSpeed,
+    camLabel: learnFollow ? 'Follow leader' : 'Overview',
+    pausedFor: genPause,
+  });
+  sparks.update(dt);
+  trackVisual.update(elapsed);
+  env.update(elapsed, camera);
+  pipeline.render();
+}

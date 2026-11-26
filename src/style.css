@@ -218,3 +218,42 @@ kbd {
   .race-top { width: 210px; }
   .modal-card .cols { grid-template-columns: 1fr; }
 }
+
+/* ------------------------------------------------------------ Watch AI Learn */
+.learn { display: none; position: absolute; top: 16px; left: 16px; width: 336px; padding: 12px 14px; pointer-events: auto; }
+.learn-mode .learn { display: block; }
+.learn-mode .race-top, .learn-mode .speedo, .learn-mode .keys-hint, .learn-mode .results { display: none; }
+.learn header { display: flex; align-items: baseline; justify-content: space-between; letter-spacing: 0.08em; color: var(--muted); font-weight: 600; }
+.learn header b { color: var(--pink); font-size: 10px; letter-spacing: 0.04em; font-weight: 600; }
+.learn .genrow { display: flex; align-items: flex-end; gap: 14px; margin: 6px 0 8px; }
+.learn .gen small, .learn .genclock small { display: block; color: var(--muted); font-size: 10px; letter-spacing: 0.12em; }
+.learn .gen b { display: inline-block; font: 900 40px/1 var(--sans); color: #fff; text-shadow: 0 0 14px var(--cyan); font-variant-numeric: tabular-nums; }
+.learn .gen b.bump { animation: genbump 0.6s ease-out; }
+@keyframes genbump { 0% { transform: scale(1.35); color: var(--gold); } 100% { transform: scale(1); } }
+.learn .genclock { flex: 1; padding-bottom: 4px; }
+.learn .genbar { height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.08); overflow: hidden; margin-bottom: 4px; }
+.learn .genbar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--cyan), var(--pink)); }
+.learn .lgrid { display: grid; grid-template-columns: auto 1fr; gap: 1px 10px; }
+.learn .lgrid span { color: var(--muted); }
+.learn .lgrid b { text-align: right; font-variant-numeric: tabular-nums; }
+.learn .spark { display: block; width: 304px; height: 70px; margin: 10px 0 2px; border-top: 1px solid var(--line); padding-top: 4px; }
+.learn .spark-legend, .learn .ghost-legend { color: var(--muted); font-size: 10px; }
+.learn .spark-legend i { display: inline-block; width: 14px; height: 2px; margin: 0 4px 3px 0; vertical-align: middle; }
+.learn .spark-legend i.best { background: var(--pink); }
+.learn .spark-legend i.mean { background: var(--cyan); margin-left: 6px; }
+.learn .loop { margin: 8px 0 6px; padding: 8px 0 0 18px; border-top: 1px solid var(--line); color: #c9ccef; font-size: 11px; }
+.learn .loop b { color: #fff; }
+.learn .loop b.g { color: var(--gold); }
+.learn .loop b.c { color: var(--cyan); }
+.learn .ghost-legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin: 0 3px 0 6px; vertical-align: middle; }
+.learn .ghost-legend i:first-child { margin-left: 0; }
+.lbtn {
+  cursor: pointer; flex: 1; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04); color: var(--text); font: 600 12px/1.2 var(--sans);
+}
+.lbtn:hover:not(:disabled) { border-color: var(--cyan); }
+.lbtn:disabled { opacity: 0.45; cursor: default; }
+.lbtn.primary { display: block; width: 100%; margin-top: 10px; padding: 10px; border-color: var(--pink); background: rgba(255, 43, 214, 0.14); font-weight: 800; letter-spacing: 0.04em; }
+.lrow { display: flex; gap: 8px; margin-top: 8px; }
+.lfoot { margin: 8px 0 0; color: var(--muted); font-size: 11px; text-align: center; }
+@media (max-width: 860px) { .learn { transform: scale(0.8); transform-origin: top left; } }
