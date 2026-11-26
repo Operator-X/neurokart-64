@@ -18,6 +18,7 @@ import { RemoteKart, SEND_HZ, encodeKart } from './net/RemoteKart.ts';
 import { NUM_INPUTS, NUM_RAYS, senseInto } from './ai/Sensors.ts';
 import { LiveEvolution, type GenerationStats } from './ai/LiveEvolution.ts';
 import { GhostView } from './render/GhostView.ts';
+import { AudioEngine } from './audio/AudioEngine.ts';
 
 const app = document.getElementById('app')!;
 
@@ -264,7 +265,18 @@ function mpAction(act: string): void {
   refreshMP();
 }
 
+// --- Procedural audio (unlocked by the first key press / click)
+const audio = new AudioEngine();
+for (const ev of ['keydown', 'pointerdown'] as const) window.addEventListener(ev, () => audio.unlock(), { capture: true });
+let lastBeep = 99; // countdown number last beeped
+let finishSounded = false;
+function toggleMute(): void {
+  audio.unlock();
+  hud.setMuted(audio.toggleMute());
+}
+
 const hud = new TelemetryHUD({
+  toggleMute,
   toggleMP: () => {
     mpOpen = !mpOpen;
     refreshMP();
@@ -287,6 +299,7 @@ const hud = new TelemetryHUD({
   start: startRace,
 });
 setTelemetry(true);
+hud.setMuted(audio.muted);
 
 keyboard.on('Enter', () => {
   if (learnMode) return;
@@ -304,6 +317,7 @@ keyboard.on('KeyC', () => {
   if (learnMode) toggleLearnCam();
 });
 keyboard.on('Slash', () => hud.setTechOpen(!hud.techOpen));
+keyboard.on('KeyN', toggleMute);
 keyboard.on('KeyM', () => {
   if (learnMode || inspector.active) return;
   mpOpen = !mpOpen;
@@ -388,6 +402,8 @@ pipeline.renderer.setAnimationLoop((time) => {
     mesh.handleEvents(r.events, r.kart);
     if (r === player) {
       sendEvents |= r.events;
+      audio.events(r.events, r.kart);
+      if (r.events & KartEvent.LAP && r.finishPlace === 0) audio.lapChime(r.kart.lap.lapsCompleted === 2);
       if (r.events & KartEvent.BOOST) chase.kick(r.kart.boostStage === 2 ? 1 : 0.6);
       if (r.events & KartEvent.LAP && r.finishPlace === 0) {
         hud.flash(r.kart.lap.lapsCompleted === 2 ? 'FINAL LAP!' : `LAP ${r.kart.lap.lapsCompleted + 1}`);
@@ -406,6 +422,25 @@ pipeline.renderer.setAnimationLoop((time) => {
       net.send({ t: 's', d });
       sendEvents = 0;
     }
+  }
+
+  // Audio: engine/screech follow the player's kart; countdown + finish cues.
+  audio.update(player.kart);
+  if (race.phase === 'countdown') {
+    const n = Math.ceil(race.countdown);
+    if (n <= 3 && n < lastBeep) audio.countdownBeep(false);
+    lastBeep = n;
+  } else if (race.phase === 'racing' && lastBeep <= 3) {
+    audio.countdownBeep(true);
+    lastBeep = 99;
+  } else if (race.phase === 'ready') {
+    lastBeep = 99;
+  }
+  if (player.finishPlace > 0 && !finishSounded) {
+    finishSounded = true;
+    audio.fanfare(race.positionOf(player) === 1);
+  } else if (player.finishPlace === 0) {
+    finishSounded = false;
   }
 
   const focus = focusRacer();
@@ -459,6 +494,7 @@ function stepLearn(evo: LiveEvolution, dt: number, elapsed: number): void {
       }
     }
   }
+  audio.update(null);
   const leader = evo.leader();
   ghosts.update(evo, leader);
   if (telemetryOn) {
@@ -499,3 +535,6 @@ function stepLearn(evo: LiveEvolution, dt: number, elapsed: number): void {
   env.update(elapsed, camera);
   pipeline.render();
 }
+
+// Dev-only handle for debugging from the console (stripped from production builds).
+if (import.meta.env.DEV) Object.assign(window, { __nk: { audio, get race() { return race; } } });

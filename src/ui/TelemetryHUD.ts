@@ -42,6 +42,7 @@ export interface HUDActions {
   learnCam(): void;
   learnReset(): void;
   toggleMP(): void;
+  toggleMute(): void;
   mpAction(act: string): void;
 }
 
@@ -93,6 +94,7 @@ export class TelemetryHUD {
         <button data-el="pillL" class="pill"><kbd>L</kbd> Watch AI Learn <small>10×</small></button>
         <button data-el="pillM" class="pill"><kbd>M</kbd> 1v1 Online</button>
         <button data-el="pillQ" class="pill"><kbd>?</kbd> Tech Architecture</button>
+        <button data-el="pillN" class="pill on"><kbd>N</kbd> Sound: <b>ON</b></button>
       </nav>
       <div class="mp-chip hidden" data-el="mpChip"></div>
       <section class="mp" data-el="mp"></section>
@@ -160,7 +162,7 @@ export class TelemetryHUD {
         <p class="lfoot"><kbd>L</kbd> back to the race</p>
       </section>
 
-      <div class="keys-hint" data-el="keys"><kbd>W A S D</kbd> drive · <kbd>Space</kbd> hop — hold + steer to drift, release for boost · <kbd>R</kbd> respawn · <kbd>Enter</kbd> restart · <kbd>M</kbd> 1v1 online</div>
+      <div class="keys-hint" data-el="keys"><kbd>W A S D</kbd> drive · <kbd>Space</kbd> hop — hold + steer to drift, release for boost · <kbd>R</kbd> respawn · <kbd>Enter</kbd> restart · <kbd>M</kbd> 1v1 online · <kbd>N</kbd> sound</div>
       <div class="lap-flash" data-el="flash"></div>
       <section class="results" data-el="results"></section>
 
@@ -196,6 +198,7 @@ export class TelemetryHUD {
     this.el.pillQ.onclick = () => actions.toggleTech();
     this.el.cycle.onclick = () => actions.cycleFocus();
     this.el.pillM.onclick = () => actions.toggleMP();
+    this.el.pillN.onclick = () => actions.toggleMute();
     this.el.mpChip.onclick = () => actions.toggleMP();
     this.el.mp.onclick = (e) => {
       const act = (e.target as HTMLElement).closest<HTMLElement>('[data-act]')?.dataset.act;
@@ -241,6 +244,11 @@ export class TelemetryHUD {
     this.el.telemetry.classList.toggle('hidden', !on);
     this.el.pillT.classList.toggle('on', on);
     this.el.pillT.querySelector('b')!.textContent = on ? 'ON' : 'OFF';
+  }
+
+  setMuted(muted: boolean): void {
+    this.el.pillN.classList.toggle('on', !muted);
+    this.el.pillN.querySelector('b')!.textContent = muted ? 'OFF' : 'ON';
   }
 
   setVisible(v: boolean): void {

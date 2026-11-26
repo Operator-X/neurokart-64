@@ -20,6 +20,7 @@ A browser kart racer in which you race against neural-network AI rivals that you
 | Enter | Start / restart |
 | L | Watch AI Learn: live neuroevolution from random weights |
 | M | 1v1 online: create a room, share the `?room=` link |
+| N | Sound on / off |
 | T | Toggle AI telemetry |
 | V | Cycle which AI to inspect |
 | R | Respawn |
