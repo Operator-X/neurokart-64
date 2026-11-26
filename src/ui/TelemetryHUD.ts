@@ -48,12 +48,20 @@ export interface HUDActions {
 export interface MPView {
   open: boolean;
   state: 'idle' | 'creating' | 'waiting' | 'joining' | 'connected' | 'error';
+  inRoom: boolean;
   code: string;
   link: string;
   isHost: boolean;
+  mySlot: number;
   ping: number;
   error: string;
   copied: boolean;
+  players: { slot: number; name: string }[];
+  maxPlayers: number;
+  trackName: string;
+  laps: string;
+  bots: boolean;
+  botNames: string[];
 }
 
 export interface LearnViewState {
@@ -91,7 +99,7 @@ export class TelemetryHUD {
       <nav class="pills">
         <button data-el="pillT" class="pill on"><kbd>T</kbd> AI Telemetry: <b>ON</b></button>
         <button data-el="pillL" class="pill"><kbd>L</kbd> Watch AI Learn <small>10×</small></button>
-        <button data-el="pillM" class="pill"><kbd>M</kbd> 1v1 Online</button>
+        <button data-el="pillM" class="pill"><kbd>M</kbd> Online</button>
         <button data-el="pillQ" class="pill"><kbd>?</kbd> Tech Architecture</button>
         <button data-el="pillN" class="pill on"><kbd>N</kbd> Sound: <b>ON</b></button>
       </nav>
@@ -161,7 +169,7 @@ export class TelemetryHUD {
         <p class="lfoot"><kbd>L</kbd> back to the race</p>
       </section>
 
-      <div class="keys-hint" data-el="keys"><kbd>W A S D</kbd> drive · <kbd>Space</kbd> hop — hold + steer to drift, release for boost · <kbd>R</kbd> respawn · <kbd>Enter</kbd> restart · <kbd>M</kbd> 1v1 online · <kbd>N</kbd> sound</div>
+      <div class="keys-hint" data-el="keys"><kbd>W A S D</kbd> drive · <kbd>Space</kbd> hop — hold + steer to drift, release for boost · <kbd>R</kbd> respawn · <kbd>Enter</kbd> restart · <kbd>M</kbd> online · <kbd>N</kbd> sound</div>
       <div class="lap-flash" data-el="flash"></div>
       <section class="results" data-el="results"></section>
 
@@ -271,49 +279,72 @@ export class TelemetryHUD {
 
   renderMP(v: MPView): void {
     this.el.mp.classList.toggle('show', v.open);
-    this.el.pillM.classList.toggle('on', v.state === 'connected');
+    this.el.pillM.classList.toggle('on', v.inRoom);
     const chip = this.el.mpChip;
-    const live = v.state === 'connected' || v.state === 'waiting' || v.state === 'joining' || v.state === 'creating';
+    const live = v.inRoom || v.state === 'joining' || v.state === 'creating';
     chip.classList.toggle('hidden', !live || v.open);
-    chip.innerHTML =
-      v.state === 'connected'
-        ? `<i class="dot ok"></i>1v1 · rival connected · ${Math.round(v.ping)} ms`
-        : `<i class="dot wait"></i>room ${v.code || '…'} · waiting`;
+    chip.innerHTML = v.inRoom
+      ? `<i class="dot ok"></i>room ${v.code} · ${v.players.length}/${v.maxPlayers}${v.ping ? ` · ${Math.round(v.ping)} ms` : ''}`
+      : `<i class="dot wait"></i>room ${v.code || '…'} · connecting`;
     const close = '<button class="close" data-act="close" aria-label="Close">×</button>';
     let body = '';
-    switch (v.state) {
-      case 'idle':
-        body = `<p class="eyebrow">Peer-to-peer · WebRTC</p><h2>Race a friend, 1v1</h2>
-          <p>Create a room and send your friend the link. Each browser simulates its own kart and streams it to the other at 25 Hz, rendered 100 ms behind with interpolation.</p>
-          <button class="lbtn primary" data-act="create">Create room</button>`;
-        break;
-      case 'creating':
-        body = `<p class="eyebrow">Peer-to-peer · WebRTC</p><h2>Creating room…</h2><p>Registering with the signalling server.</p>`;
-        break;
-      case 'waiting':
-        body = `<p class="eyebrow">Room ${v.code}</p><h2>Send this link to your friend</h2>
-          ${v.error ? `<p class="bad">${v.error}</p>` : ''}
-          <div class="linkrow"><input readonly value="${v.link}" data-act="select"/><button class="lbtn" data-act="copy">${v.copied ? 'Copied ✓' : 'Copy'}</button></div>
-          <p class="wait"><i class="dot wait"></i>Waiting for them to open it… keep this tab open.</p>
-          <button class="lbtn" data-act="leave">Close room</button>`;
-        break;
-      case 'joining':
-        body = `<p class="eyebrow">Room ${v.code}</p><h2>Joining…</h2><p class="wait"><i class="dot wait"></i>Connecting to the host.</p>
-          <button class="lbtn" data-act="leave">Cancel</button>`;
-        break;
-      case 'connected':
-        body = `<p class="eyebrow">Room ${v.code} · ${Math.round(v.ping)} ms</p><h2><i class="dot ok"></i>Rival connected</h2>
-          <p>${v.isHost ? 'You are the host. Press <kbd>Enter</kbd> (or the button) to start the countdown for both of you.' : 'The host starts the race. Get ready on the grid!'}</p>
-          ${v.isHost ? '<button class="lbtn primary" data-act="start">Start race</button>' : ''}
-          <div class="lrow"><button class="lbtn" data-act="close">Hide</button><button class="lbtn" data-act="leave">Leave room</button></div>`;
-        break;
-      case 'error':
-        body = `<p class="eyebrow">Multiplayer</p><h2>Couldn't connect</h2><p class="bad">${v.error}</p>
-          <div class="lrow"><button class="lbtn primary" data-act="create">Create a new room</button><button class="lbtn" data-act="leave">Single-player</button></div>`;
-        break;
+    if (v.inRoom) {
+      // Lobby: slots, settings (host edits, guests watch), start.
+      let botIdx = 0;
+      const slots = Array.from({ length: v.maxPlayers }, (_, slot) => {
+        const p = v.players.find((x) => x.slot === slot);
+        if (p) {
+          const me = slot === v.mySlot;
+          return `<li class="slot human${me ? ' me' : ''}"><em class="sw s${slot}"></em><b>${p.name}</b><small>${me ? 'you' : slot === 0 ? 'host' : 'player'}</small></li>`;
+        }
+        if (v.bots) return `<li class="slot bot"><em class="sw s${slot}"></em><b>${v.botNames[botIdx++ % v.botNames.length]}</b><small>AI bot</small></li>`;
+        return `<li class="slot empty"><em class="sw"></em><b>open slot</b><small>waiting…</small></li>`;
+      }).join('');
+      const ctl = (label: string, value: string, act: string) =>
+        v.isHost
+          ? `<div class="set"><span>${label}</span><div class="stepper"><button data-act="${act}-prev" aria-label="Previous">◀</button><b>${value}</b><button data-act="${act}-next" aria-label="Next">▶</button></div></div>`
+          : `<div class="set"><span>${label}</span><b class="ro">${value}</b></div>`;
+      const botsCtl = v.isHost
+        ? `<div class="set"><span>Bots</span><button class="toggle${v.bots ? ' on' : ''}" data-act="bots">${v.bots ? 'Fill empty slots' : 'Players only'}</button></div>`
+        : `<div class="set"><span>Bots</span><b class="ro">${v.bots ? 'Fill empty slots' : 'Players only'}</b></div>`;
+      body = `<p class="eyebrow">Room ${v.code}${v.ping ? ` · ${Math.round(v.ping)} ms` : ''}</p>
+        <h2>Lobby <small>${v.players.length} / ${v.maxPlayers} players</small></h2>
+        ${v.isHost ? `<div class="linkrow"><input readonly value="${v.link}"/><button class="lbtn" data-act="copy">${v.copied ? 'Copied ✓' : 'Copy link'}</button></div>` : ''}
+        <ul class="slots">${slots}</ul>
+        <div class="settings">${ctl('Track', v.trackName, 'track')}${ctl('Laps', v.laps, 'laps')}${botsCtl}</div>
+        ${
+          v.isHost
+            ? `<div class="lrow"><button class="lbtn" data-act="randomise">🎲 Randomise</button><button class="lbtn primary" data-act="start">Start race ▶</button></div>
+               <div class="lrow"><button class="lbtn" data-act="close">Hide</button><button class="lbtn" data-act="leave">Close room</button></div>`
+            : `<p class="wait"><i class="dot wait"></i>Waiting for the host to start…</p>
+               <div class="lrow"><button class="lbtn" data-act="close">Hide</button><button class="lbtn" data-act="leave">Leave room</button></div>`
+        }`;
+    } else {
+      switch (v.state) {
+        case 'idle':
+          body = `<p class="eyebrow">Peer-to-peer · WebRTC</p><h2>Race your friends</h2>
+            <p>Open a room for up to ${v.maxPlayers} players and share the link. You pick the track and laps, and AI bots can fill any empty slots. Each browser simulates its own kart and streams it at 25 Hz; the host relays everyone and runs the bots.</p>
+            <button class="lbtn primary" data-act="create">Create room</button>`;
+          break;
+        case 'creating':
+          body = `<p class="eyebrow">Peer-to-peer · WebRTC</p><h2>Opening room…</h2><p>Registering with the signalling server.</p>`;
+          break;
+        case 'joining':
+        case 'connected':
+          body = `<p class="eyebrow">Room ${v.code}</p><h2>Joining…</h2><p class="wait"><i class="dot wait"></i>Connecting to the host.</p>
+            <button class="lbtn" data-act="leave">Cancel</button>`;
+          break;
+        case 'error':
+          body = `<p class="eyebrow">Multiplayer</p><h2>${/closed|left|lost|timed out/i.test(v.error) ? 'Disconnected' : "Couldn't connect"}</h2><p class="bad">${v.error}</p>
+            <div class="lrow"><button class="lbtn primary" data-act="create">Create a new room</button><button class="lbtn" data-act="leave">Main menu</button></div>`;
+          break;
+        default:
+          body = '';
+      }
     }
     this.el.mp.innerHTML = `<div class="mp-card">${close}${body}</div>`;
   }
+
 
   get inLearnMode(): boolean {
     return this.learnMode;

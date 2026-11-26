@@ -65,7 +65,7 @@ The rest of this paper moves from the system as a player sees it to the mathemat
 % =========================================================================
 \section{The game at a glance}
 
-The player races three neural rivals (\textsc{Axon}, \textsc{Synapse}, \textsc{Dendrite}) on four circuits (Table~\ref{tab:tracks}). Holding the hop button while steering starts a drift. Holding the drift charges a \emph{mini-turbo} that fires on release: orange after 0.65\,s, \textsc{Ultra} after 1.35\,s. An 8-step interactive tutorial teaches this in a blank ``Training Ground'' world, checking the player's real driving and explaining failed attempts (``released too early: wait for orange''). A telemetry panel shows the focused rival's lidar rays and live network activations. \emph{Watch AI Learn} runs neuroevolution live in the page, and \emph{1v1 Online} connects two browsers peer-to-peer through a shareable room link.
+The player races three neural rivals (\textsc{Axon}, \textsc{Synapse}, \textsc{Dendrite}) on four circuits (Table~\ref{tab:tracks}). Holding the hop button while steering starts a drift. Holding the drift charges a \emph{mini-turbo} that fires on release: orange after 0.65\,s, \textsc{Ultra} after 1.35\,s. An 8-step interactive tutorial teaches this in a blank ``Training Ground'' world, checking the player's real driving and explaining failed attempts (``released too early: wait for orange''). A telemetry panel shows the focused rival's lidar rays and live network activations. \emph{Watch AI Learn} runs neuroevolution live in the page, and \emph{Online Rooms} lets up to four browsers race through a shareable link, with AI bots filling empty slots.
 
 \begin{table}[h]
 \centering\small
@@ -238,7 +238,7 @@ where $m$ is metres of progress, $B$ the number of mini-turbos and $H$ the numbe
 % =========================================================================
 \section{Multiplayer}
 
-Two browsers connect peer-to-peer through a WebRTC data channel. The host registers a short room code on a public signalling broker and shares \texttt{?room=CODE}. Each client is authoritative for its own kart and sends a 20-number snapshot 25 times a second. The receiver renders the rival $\delta = 100$\,ms in the past, interpolating between the two snapshots $(t_a, \mathbf s_a)$ and $(t_b, \mathbf s_b)$ that bracket that instant:
+Up to four browsers form a room over WebRTC data channels in a star topology. The host registers a short room code on a public signalling broker, shares \texttt{?room=CODE}, assigns each guest a grid slot and chooses the track (or a random one), the laps (1--5 or random) and whether AI bots fill the empty slots. Each human client is authoritative for its own kart and sends a 20-number snapshot 25 times a second to the host, which relays it to the others. The bots run only on the host and are broadcast the same way, so every screen sees identical bots. A receiver renders each remote kart $\delta = 100$\,ms in the past, interpolating between the two snapshots $(t_a, \mathbf s_a)$ and $(t_b, \mathbf s_b)$ that bracket that instant:
 \begin{equation}
   \mathbf s(t - \delta) = \mathbf s_a + \frac{(t-\delta) - t_a}{t_b - t_a}\,(\mathbf s_b - \mathbf s_a),
 \end{equation}
@@ -311,7 +311,7 @@ Drifts ending in a hard wall hit & 87\% & 63\% \\
 % =========================================================================
 \section{Limitations and future work}
 
-The game needs a keyboard and WebGL; touch controls are future work. Multiplayer is 1v1. The next step is rooms of up to four players, with host-selected track, laps and bot fill, where the host simulates the bots and relays all karts. Restrictive networks that block direct WebRTC would need a TURN relay. On the learning side, an anti-snaking term would allow a faster multi-track generalist. Recurrent policies or curriculum training on procedurally generated tracks could push generalisation further.
+The game needs a keyboard and WebGL; touch controls are future work. Rooms use the host as a hub, so the host's upload carries every kart; larger rooms would need a server relay. Restrictive networks that block direct WebRTC would need a TURN relay. On the learning side, an anti-snaking term would allow a faster multi-track generalist. Recurrent policies or curriculum training on procedurally generated tracks could push generalisation further.
 
 \section{Conclusion}
 

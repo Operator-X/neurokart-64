@@ -46,11 +46,33 @@ export const DEFAULT_ROSTER: RacerSpec[] = [
   { name: 'YOU', colors: { body: 0xff2bd6, accent: 0x00e5ff, helmet: 0xf4f4ff }, isPlayer: true },
 ];
 
-/** 1v1 online roster. Both clients use the same order (host = grid slot 0). */
-export function onlineRoster(isHost: boolean): RacerSpec[] {
-  const me: RacerSpec = { name: 'YOU', colors: { body: 0xff2bd6, accent: 0x00e5ff, helmet: 0xf4f4ff }, isPlayer: true };
-  const rival: RacerSpec = { name: 'RIVAL', colors: { body: 0xff8a1f, accent: 0x00e5ff, helmet: 0x101020 }, isPlayer: false, isRemote: true };
-  return isHost ? [me, rival] : [rival, me];
+/** Kart colours by room slot, so every screen paints each player the same. */
+const SLOT_COLORS: RacerSpec['colors'][] = [
+  { body: 0xff2bd6, accent: 0x00e5ff, helmet: 0xf4f4ff },
+  { body: 0xff8a1f, accent: 0x00e5ff, helmet: 0x101020 },
+  { body: 0x39ff88, accent: 0xff6a00, helmet: 0x202030 },
+  { body: 0x00e5ff, accent: 0xff2bd6, helmet: 0x101020 },
+];
+
+/**
+ * Room roster, in grid-slot order (identical on every client). The local human
+ * is the player; other humans are remote; bots are AI on the host and remote
+ * (driven by the host's snapshots) everywhere else.
+ */
+export function roomRoster(
+  slots: { slot: number; kind: 'human' | 'bot'; name: string }[],
+  mySlot: number,
+  isHost: boolean,
+): RacerSpec[] {
+  return [...slots]
+    .sort((a, b) => a.slot - b.slot)
+    .map((s) => ({
+      name: s.slot === mySlot ? 'YOU' : s.name,
+      colors: SLOT_COLORS[s.slot % SLOT_COLORS.length],
+      isPlayer: s.slot === mySlot,
+      isRemote: s.slot !== mySlot && !(isHost && s.kind === 'bot'),
+      traits: s.kind === 'bot' ? { speedMul: 0.985, noise: 0.04 } : undefined,
+    }));
 }
 
 export class Race {
@@ -72,9 +94,9 @@ export class Race {
   private readonly rand = mulberry32(1234);
   private readonly baseMaxSpeed: number[];
 
-  constructor(track: SplineTrack, roster: RacerSpec[] = DEFAULT_ROSTER) {
+  constructor(track: SplineTrack, roster: RacerSpec[] = DEFAULT_ROSTER, laps?: number) {
     this.track = track;
-    this.laps = track.def.laps ?? RACE_LAPS;
+    this.laps = laps ?? track.def.laps ?? RACE_LAPS;
     this.racers = roster.map((spec, index) => ({
       index,
       spec,

@@ -13,8 +13,8 @@ import { ChaseCamera } from './render/ChaseCamera.ts';
 import { LidarViz } from './render/LidarViz.ts';
 import { KeyboardInput } from './ui/Input.ts';
 import { TelemetryHUD, type MPView } from './ui/TelemetryHUD.ts';
-import { DEFAULT_ROSTER, Race, onlineRoster, type Racer, type RacerSpec } from './game/Race.ts';
-import { Multiplayer, roomFromURL, roomLink } from './net/Multiplayer.ts';
+import { DEFAULT_ROSTER, Race, roomRoster, type Racer, type RacerSpec } from './game/Race.ts';
+import { MAX_PLAYERS, Multiplayer, roomFromURL, roomLink, type LobbyPlayer, type NetMessage, type RoomSettings, type StartSlot } from './net/Multiplayer.ts';
 import { RemoteKart, SEND_HZ, encodeKart } from './net/RemoteKart.ts';
 import { NUM_INPUTS, NUM_RAYS, senseInto } from './ai/Sensors.ts';
 import { LiveEvolution, type GenerationStats } from './ai/LiveEvolution.ts';
@@ -82,21 +82,22 @@ buildWorld(trackById(store.get('track')));
 const env = createEnvironment(scene, center);
 const sparks = new SparkSystem(scene);
 
-// --- Race: 3 pre-trained neural rivals + the player (or 1v1 online: player + remote)
+// --- Race: 3 pre-trained neural rivals + the player (or an online room: up to 4 humans + bots)
 let race!: Race;
 let meshes: KartMesh[] = [];
 let player!: Racer;
 let rivals: Racer[] = []; // AI-driven karts
-let remoteRacer: Racer | null = null;
+/** Online karts driven by network snapshots (other humans; bots on guests). */
+let remoteRacers: Racer[] = [];
 let manualFocus: Racer | null = null;
 let meshPositions: THREE.Vector3[] = [];
 let rosterKind: 'default' | 'tutorial' | 'online' = 'default';
 const TUTORIAL_ROSTER: RacerSpec[] = DEFAULT_ROSTER.filter((r) => r.isPlayer);
 
-function buildRace(roster: RacerSpec[], kind: typeof rosterKind = 'default'): void {
+function buildRace(roster: RacerSpec[], kind: typeof rosterKind = 'default', laps?: number): void {
   rosterKind = kind;
   for (const m of meshes) scene.remove(m.root);
-  race = new Race(track, roster);
+  race = new Race(track, roster, laps);
   meshes = race.racers.map((r) => {
     const mesh = new KartMesh(r.spec.colors, sparks);
     if (!r.spec.isPlayer) mesh.root.add(makeNameTag(r.spec.name, r.spec.colors.body));
@@ -106,7 +107,7 @@ function buildRace(roster: RacerSpec[], kind: typeof rosterKind = 'default'): vo
   meshPositions = meshes.map((m) => m.root.position);
   player = race.player!;
   rivals = race.racers.filter((r) => !r.spec.isPlayer && !r.spec.isRemote);
-  remoteRacer = race.racers.find((r) => r.spec.isRemote) ?? null;
+  remoteRacers = race.racers.filter((r) => r.spec.isRemote);
   manualFocus = null;
 }
 buildRace(DEFAULT_ROSTER);
@@ -125,7 +126,7 @@ let telemetryOn = true;
 /** Default focus: the best-placed AI kart (online: the remote rival). */
 function focusRacer(): Racer {
   if (manualFocus) return manualFocus;
-  return race.standings().find((r) => !r.spec.isPlayer && !r.spec.isRemote) ?? remoteRacer ?? player;
+  return race.standings().find((r) => !r.spec.isPlayer && !r.spec.isRemote) ?? remoteRacers.at(0) ?? player;
 }
 
 // --- UI
@@ -135,7 +136,7 @@ let inspector = new TrackInspector(track, scene, camera, pipeline.renderer.domEl
 
 function restartRace(): void {
   race.reset();
-  remote.reset();
+  for (const rk of remotes.values()) rk.reset();
   chase.snap(player.kart, player.kart.position);
 }
 function setTelemetry(on: boolean): void {
@@ -166,8 +167,8 @@ let milestone = 0; // 1 = someone completed a lap, 2 = someone finished both lap
 
 function setLearn(on: boolean): void {
   if (on === learnMode || inspector.active) return;
-  if (on && remoteRacer) {
-    hud.toast('LEAVE THE 1v1 ROOM FIRST');
+  if (on && net.inRoom) {
+    hud.toast('LEAVE THE ROOM FIRST');
     return;
   }
   learnMode = on;
@@ -216,87 +217,174 @@ function toggleLearnCam(): void {
   if (evo) followYaw = evo.leader().kart.yaw;
 }
 
-// --- 1v1 online (PeerJS): each side simulates its own kart, streams it at 25 Hz
+// --- Online rooms (PeerJS, up to 4, host = hub): every human simulates its own
+// kart and streams 25 Hz snapshots; the host relays them and runs the bots.
 const net = new Multiplayer();
-net.trackId = track.def.id;
-const remote = new RemoteKart();
+/** Room slot → interpolation buffer for each remotely driven kart. */
+const remotes = new Map<number, RemoteKart>();
+/** Racer index → room slot for the current online race. */
+let slotOfRacer: number[] = [];
+let lastRoomRoster: RacerSpec[] = [];
+let lastRoomLaps = 3;
 let mpOpen = false;
 let copied = false;
 let epoch = 0; // race instance id, so stale snapshots from a previous race are ignored
 let sendTimer = 0;
-let sendEvents = 0;
+const sendEvents: number[] = [];
 const SP_HINT = 'The neural net has taken your wheel. <kbd>Enter</kbd> race again · <kbd>Esc</kbd> menu';
+const BOT_NAMES = ['AXON', 'SYNAPSE', 'DENDRITE'];
+const LAP_CHOICES = [1, 2, 3, 4, 5, 0]; // 0 = random
+const roomSettings: RoomSettings = { track: 'rainbow', laps: 3, bots: true };
+let lobbyPlayers: LobbyPlayer[] = [];
+let guestSettings: RoomSettings | null = null;
 
+const slotName = (slot: number) => (slot === 0 ? 'HOST' : `P${slot + 1}`);
+function trackLabel(id: string): string {
+  return id === 'random' ? '🎲 Random' : trackById(id).name;
+}
+function hostLobbyPlayers(): LobbyPlayer[] {
+  return net.humanSlots.map((slot) => ({ slot, name: slotName(slot) }));
+}
 function mpView(): MPView {
+  const settings = net.isHost ? roomSettings : (guestSettings ?? roomSettings);
+  const players = net.isHost ? hostLobbyPlayers() : lobbyPlayers;
   return {
     open: mpOpen,
     state: net.state,
+    inRoom: net.inRoom,
     code: net.code,
     link: net.code ? roomLink(net.code) : '',
     isHost: net.isHost,
+    mySlot: net.mySlot,
     ping: net.ping,
     error: net.error,
     copied,
+    players,
+    maxPlayers: MAX_PLAYERS,
+    trackName: trackLabel(settings.track),
+    laps: settings.laps === 0 ? '🎲 Random' : String(settings.laps),
+    bots: settings.bots,
+    botNames: BOT_NAMES,
   };
 }
 function refreshMP(): void {
   hud.renderMP(mpView());
 }
+function broadcastLobby(): void {
+  if (net.isHost && net.inRoom) net.send({ t: 'lobby', players: hostLobbyPlayers(), settings: { ...roomSettings } });
+}
 function clearRoomParam(): void {
   if (location.search) history.replaceState(null, '', location.pathname);
 }
-function goOnline(): void {
+
+/** Every client builds the same grid from the host's start message. */
+function startRoomRace(m: Extract<NetMessage, { t: 'start' }>): void {
   if (learnMode) {
     learnFromMenu = false;
     setLearn(false);
   }
   if (mode !== 'race') leaveMenuTo('race');
-  buildRace(onlineRoster(net.isHost), 'online');
-  remote.reset();
-  epoch = 0;
+  setPaused(false);
+  env.setMode('cosmic');
+  applyTrack(trackById(m.track));
+  epoch = m.e;
+  const ordered = [...m.slots].sort((a, b) => a.slot - b.slot);
+  slotOfRacer = ordered.map((x) => x.slot);
+  lastRoomRoster = roomRoster(m.slots, net.mySlot, net.isHost);
+  lastRoomLaps = m.laps;
+  buildRace(lastRoomRoster, 'online', m.laps);
+  race.catchUp = 0; // no rubber-banding between humans
+  remotes.clear();
+  for (const r of remoteRacers) remotes.set(slotOfRacer[r.index], new RemoteKart());
+  sendEvents.length = 0;
+  race.reset();
   chase.snap(player.kart, player.kart.position);
   hud.resultsHint = net.isHost
-    ? 'Press <kbd>Enter</kbd> for a rematch.'
-    : 'The neural net has taken your wheel. Waiting for the host to start a rematch…';
-  mpOpen = true;
+    ? '<kbd>Enter</kbd> back to the lobby for a rematch.'
+    : 'The neural net has taken your wheel. Waiting for the host…';
+  mpOpen = false;
+  refreshMP();
+  hud.toast(`${trackById(m.track).name.toUpperCase()} · ${m.laps} LAP${m.laps === 1 ? '' : 'S'}`);
+}
+function hostStart(): void {
+  if (!net.isHost || !net.inRoom) return;
+  const humans = net.humanSlots;
+  const slots: StartSlot[] = humans.map((slot) => ({ slot, kind: 'human', name: slotName(slot) }));
+  if (roomSettings.bots) {
+    let b = 0;
+    for (let slot = 0; slot < MAX_PLAYERS; slot++) {
+      if (!humans.includes(slot)) slots.push({ slot, kind: 'bot', name: BOT_NAMES[b++ % BOT_NAMES.length] });
+    }
+  }
+  const trackId = roomSettings.track === 'random' ? TRACKS[Math.floor(Math.random() * TRACKS.length)].id : roomSettings.track;
+  const laps = roomSettings.laps === 0 ? 1 + Math.floor(Math.random() * 5) : roomSettings.laps;
+  const msg: Extract<NetMessage, { t: 'start' }> = { t: 'start', e: epoch + 1, track: trackId, laps, slots };
+  net.send(msg);
+  startRoomRace(msg);
 }
 function goOffline(msg: string): void {
   hud.resultsHint = SP_HINT;
-  remote.reset();
+  remotes.clear();
   if (mode === 'menu') return; // enterMenu() rebuilds the attract race itself
-  buildRace(DEFAULT_ROSTER);
-  race.toGrid();
-  chase.snap(player.kart, player.kart.position);
-  hud.toast(msg.toUpperCase());
+  if (rosterKind === 'online') {
+    buildRace(DEFAULT_ROSTER);
+    race.toGrid();
+    chase.snap(player.kart, player.kart.position);
+  }
+  if (msg) hud.toast(msg.toUpperCase());
 }
 net.onStateChange = () => {
-  if (net.connected && !remoteRacer) goOnline();
-  else if (!net.connected && remoteRacer) goOffline(net.error || 'Left the room');
+  if (!net.inRoom && rosterKind === 'online') goOffline(net.error || 'Left the room');
+  if (net.isHost && net.state === 'waiting') broadcastLobby();
+  if (net.state === 'error') mpOpen = true;
   refreshMP();
 };
-net.onMessage = (m) => {
-  if (m.t === 'hello') {
-    // The host picks the circuit; the guest follows.
-    if (!net.isHost && m.track && m.track !== track.def.id) {
-      selectTrack(trackById(m.track), false);
-      hud.toast(trackById(m.track).name.toUpperCase());
-    }
-  } else if (m.t === 'start') {
-    epoch = m.e;
-    restartRace();
-    mpOpen = false;
-    refreshMP();
-  } else if (m.t === 's') {
-    if (m.d[20] === epoch) remote.push(m.d);
+net.onPeersChange = (left) => {
+  if (left !== undefined) hud.toast(`${slotName(left)} LEFT THE ROOM`);
+  else audio.ui('step');
+  broadcastLobby();
+  refreshMP();
+};
+net.onMessage = (m, from) => {
+  switch (m.t) {
+    case 'lobby':
+      lobbyPlayers = m.players;
+      guestSettings = m.settings;
+      refreshMP();
+      break;
+    case 'start':
+      if (!net.isHost) startRoomRace(m);
+      break;
+    case 's':
+      // Host: a guest's kart → our buffer, relayed to everyone else.
+      if (!net.isHost || m.d[20] !== epoch) return;
+      remotes.get(from)?.push(m.d);
+      net.broadcast({ t: 'S', k: [[from, m.d]] }, from);
+      break;
+    case 'S':
+      for (const [slot, d] of m.k) if (slot !== net.mySlot && d[20] === epoch) remotes.get(slot)?.push(d);
+      break;
   }
 };
-function hostStart(): void {
-  if (!net.isHost || !net.connected) return;
-  epoch++;
-  net.send({ t: 'start', e: epoch });
-  restartRace();
-  mpOpen = false;
-  refreshMP();
+function hostSetting(act: string): void {
+  if (!net.isHost) return;
+  const ids = ['random', ...TRACKS.map((t) => t.id)];
+  if (act === 'track-prev' || act === 'track-next') {
+    const i = ids.indexOf(roomSettings.track);
+    roomSettings.track = ids[(i + (act === 'track-next' ? 1 : ids.length - 1)) % ids.length];
+  } else if (act === 'laps-prev' || act === 'laps-next') {
+    const i = LAP_CHOICES.indexOf(roomSettings.laps);
+    roomSettings.laps = LAP_CHOICES[(i + (act === 'laps-next' ? 1 : LAP_CHOICES.length - 1)) % LAP_CHOICES.length];
+  } else if (act === 'bots') {
+    roomSettings.bots = !roomSettings.bots;
+  } else if (act === 'randomise') {
+    roomSettings.track = TRACKS[Math.floor(Math.random() * TRACKS.length)].id;
+    roomSettings.laps = 1 + Math.floor(Math.random() * 5);
+  } else {
+    return;
+  }
+  audio.ui('move');
+  broadcastLobby();
 }
 function mpAction(act: string): void {
   switch (act) {
@@ -304,6 +392,7 @@ function mpAction(act: string): void {
       clearRoomParam();
       copied = false;
       mpOpen = true;
+      roomSettings.track = selectedTrack.id;
       void net.host();
       break;
     case 'copy':
@@ -324,6 +413,8 @@ function mpAction(act: string): void {
     case 'close':
       mpOpen = false;
       break;
+    default:
+      hostSetting(act);
   }
   refreshMP();
 }
@@ -443,8 +534,8 @@ function applyTrack(def: TrackDef): void {
   inspector = new TrackInspector(track, scene, camera, pipeline.renderer.domElement);
   evo = null;
   milestone = 0;
-  net.trackId = def.id;
-  buildRace(rosterKind === 'online' ? onlineRoster(net.isHost) : rosterKind === 'tutorial' ? TUTORIAL_ROSTER : DEFAULT_ROSTER, rosterKind);
+  if (rosterKind === 'online') buildRace(lastRoomRoster, 'online', lastRoomLaps);
+  else buildRace(rosterKind === 'tutorial' ? TUTORIAL_ROSTER : DEFAULT_ROSTER, rosterKind);
   if (mode === 'menu') {
     race.autopilot = true;
     race.reset();
@@ -583,9 +674,11 @@ keyboard.on('Enter', () => {
     if (tutorial.step.info && !tutorial.done) tutorial.skip();
     return;
   }
-  if (remoteRacer) {
-    if (net.isHost) hostStart();
-    else hud.toast('HOST STARTS THE RACE');
+  if (net.inRoom) {
+    if (net.isHost) {
+      mpOpen = true; // back to the lobby: settings + Start
+      refreshMP();
+    } else hud.toast('THE HOST STARTS THE RACE');
     return;
   }
   if (race.phase === 'ready') race.start();
@@ -612,8 +705,8 @@ keyboard.on('Escape', () => {
   else if (mpOpen) mpAction('close');
   else if (learnMode) setLearn(false);
   else if (inspector.active || mode === 'menu') return;
-  else if (remoteRacer) {
-    mpOpen = true; // online: the room card has "Leave room"
+  else if (net.inRoom) {
+    mpOpen = true; // online: the lobby card has "Leave room"
     refreshMP();
   } else {
     audio.ui(paused ? 'back' : 'select');
@@ -668,11 +761,15 @@ pipeline.renderer.setAnimationLoop((time) => {
     return;
   }
 
-  if (remoteRacer && !paused) {
-    remote.apply(remoteRacer.kart, dt);
-    remoteRacer.events |= remote.events;
-    remote.events = 0;
-    if (remote.finishTime > 0 && remoteRacer.finishPlace === 0) race.remoteFinished(remoteRacer, remote.finishTime);
+  if (!paused) {
+    for (const r of remoteRacers) {
+      const rk = remotes.get(slotOfRacer[r.index]);
+      if (!rk) continue;
+      rk.apply(r.kart, dt);
+      r.events |= rk.events;
+      rk.events = 0;
+      if (rk.finishTime > 0 && r.finishPlace === 0) race.remoteFinished(r, rk.finishTime);
+    }
   }
 
   accumulator = paused ? 0 : accumulator + dt;
@@ -693,8 +790,8 @@ pipeline.renderer.setAnimationLoop((time) => {
   for (const r of race.racers) {
     const mesh = meshes[r.index];
     mesh.handleEvents(r.events, r.kart);
+    if (!r.spec.isRemote) sendEvents[r.index] = (sendEvents[r.index] ?? 0) | r.events;
     if (r === player && mode !== 'menu') {
-      sendEvents |= r.events;
       tutEvents |= r.events;
       audio.events(r.events, r.kart);
       if (r.events & KartEvent.BOOST) chase.kick(r.kart.boostStage === 2 ? 1 : 0.6);
@@ -709,14 +806,23 @@ pipeline.renderer.setAnimationLoop((time) => {
     mesh.update(r.kart, alpha, dt, elapsed);
   }
 
-  if (net.connected) {
+  if (net.inRoom && rosterKind === 'online') {
     sendTimer += dt;
     if (sendTimer >= 1 / SEND_HZ) {
       sendTimer %= 1 / SEND_HZ;
-      const d = encodeKart(player.kart, sendEvents, player.finishTime);
-      d.push(epoch);
-      net.send({ t: 's', d });
-      sendEvents = 0;
+      const snap = (r: Racer) => {
+        const d = encodeKart(r.kart, sendEvents[r.index] ?? 0, r.finishTime);
+        sendEvents[r.index] = 0;
+        d.push(epoch);
+        return d;
+      };
+      if (net.isHost) {
+        // Our kart + every bot (the host is the only one simulating them).
+        const k: [number, number[]][] = race.racers.filter((r) => !r.spec.isRemote).map((r) => [slotOfRacer[r.index], snap(r)]);
+        net.send({ t: 'S', k });
+      } else {
+        net.send({ t: 's', d: snap(player) });
+      }
     }
   }
 
@@ -744,9 +850,9 @@ pipeline.renderer.setAnimationLoop((time) => {
   // Ready prompt on the grid
   hud.setReadyHint(
     mode === 'race' && race.phase === 'ready' && !mpOpen
-      ? remoteRacer
+      ? net.inRoom
         ? net.isHost
-          ? 'PRESS <kbd>ENTER</kbd> TO START THE 1v1'
+          ? 'PRESS <kbd>ENTER</kbd> FOR THE ROOM LOBBY'
           : 'WAITING FOR THE HOST TO START…'
         : 'PRESS <kbd>ENTER</kbd> TO RACE'
       : null,
@@ -770,7 +876,7 @@ pipeline.renderer.setAnimationLoop((time) => {
     finishSounded = true;
     if (mode === 'race') {
       audio.fanfare(race.positionOf(player) === 1);
-      if (!remoteRacer) savePersonalBest();
+      if (rosterKind !== 'online') savePersonalBest();
     }
   } else if (player.finishPlace === 0) {
     finishSounded = false;

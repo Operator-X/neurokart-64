@@ -42,7 +42,7 @@ const ITEMS: Item[] = [
   { id: 'gp', label: 'Grand Prix', sub: 'Race 3 neural rivals' },
   { id: 'tutorial', label: 'Tutorial', sub: 'Learn to hop-drift in 2 minutes' },
   { id: 'learn', label: 'Watch AI Learn', sub: 'Neuroevolution live, from scratch' },
-  { id: 'online', label: '1v1 Online', sub: 'Race a friend with a room link' },
+  { id: 'online', label: 'Online Rooms', sub: 'Up to 4 players, bots fill the rest' },
   { id: 'tech', label: 'How it works', sub: 'Physics & AI architecture' },
 ];
 
@@ -77,10 +77,10 @@ function card(id: MenuItemId, info: MenuInfo): string {
           ['Typical', 'laps in ~10 generations'],
         ])}`;
     case 'online':
-      return `<p class="eyebrow">Multiplayer</p><h2>1v1 Online</h2>
-        <p>Create a room and send the link. Browsers connect peer-to-peer; each simulates its own kart and streams it to the other.</p>
+      return `<p class="eyebrow">Multiplayer</p><h2>Online Rooms</h2>
+        <p>Open a room, share the link, and race up to 3 friends. You choose the track and laps (or roll the dice), and AI bots can fill any empty slots.</p>
         ${facts([
-          ['Transport', 'WebRTC data channel'],
+          ['Players', 'up to 4 · bots optional'],
           ['Sync', '25 Hz + 100 ms interpolation'],
           ['Setup', 'no account, just a link'],
         ])}`;

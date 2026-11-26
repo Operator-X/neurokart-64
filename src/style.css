@@ -380,3 +380,26 @@ kbd {
 .track-pick .diff.nightmare { color: var(--bad); }
 .track-pick .diff.nightmare i.on { background: var(--bad); box-shadow: 0 0 8px var(--bad); }
 .track-pick.nightmare .tp-line { stroke: var(--bad); filter: drop-shadow(0 0 4px rgba(255, 51, 85, 0.9)); }
+
+/* Room lobby */
+.mp-card h2 small { margin-left: 8px; font: 600 13px var(--mono); color: var(--muted); }
+.mp-card .slots { list-style: none; margin: 10px 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.mp-card .slot { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255, 255, 255, 0.03); }
+.mp-card .slot b { font: 700 13px var(--sans); }
+.mp-card .slot small { margin-left: auto; color: var(--muted); font: 11px var(--mono); }
+.mp-card .slot.me { border-color: var(--pink); }
+.mp-card .slot.bot b { color: #c9ccef; }
+.mp-card .slot.empty { border-style: dashed; opacity: 0.6; }
+.mp-card .sw { width: 10px; height: 10px; border-radius: 50%; background: rgba(255, 255, 255, 0.2); flex: none; }
+.mp-card .sw.s0 { background: #ff2bd6; } .mp-card .sw.s1 { background: #ff8a1f; } .mp-card .sw.s2 { background: #39ff88; } .mp-card .sw.s3 { background: #00e5ff; }
+.mp-card .settings { display: grid; gap: 6px; margin: 8px 0 12px; padding-top: 10px; border-top: 1px solid var(--line); }
+.mp-card .set { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.mp-card .set > span { color: var(--muted); font: 12px var(--mono); }
+.mp-card .stepper { display: flex; align-items: center; gap: 6px; }
+.mp-card .stepper b { min-width: 160px; text-align: center; font: 700 13px var(--sans); }
+.mp-card .stepper button { cursor: pointer; width: 26px; height: 26px; border: 1px solid var(--line); border-radius: 50%; background: none; color: var(--text); font-size: 10px; }
+.mp-card .stepper button:hover { border-color: var(--cyan); color: var(--cyan); }
+.mp-card .toggle { cursor: pointer; padding: 5px 12px; border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--muted); font: 700 12px var(--sans); }
+.mp-card .toggle.on { border-color: var(--ok); color: var(--ok); }
+.mp-card .ro { font: 700 13px var(--sans); }
+.mp-card .lrow .lbtn.primary { margin-top: 0; }
