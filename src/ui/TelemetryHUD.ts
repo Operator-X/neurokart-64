@@ -59,6 +59,9 @@ export interface MPView {
   players: { slot: number; name: string }[];
   maxPlayers: number;
   trackName: string;
+  trackMap: { d: string; sx: number; sy: number } | null;
+  trackInfo: string;
+  trackNightmare: boolean;
   laps: string;
   bots: boolean;
   botNames: string[];
@@ -311,6 +314,14 @@ export class TelemetryHUD {
         <h2>Lobby <small>${v.players.length} / ${v.maxPlayers} players</small></h2>
         ${v.isHost ? `<div class="linkrow"><input readonly value="${v.link}"/><button class="lbtn" data-act="copy">${v.copied ? 'Copied ✓' : 'Copy link'}</button></div>` : ''}
         <ul class="slots">${slots}</ul>
+        <div class="lobby-map${v.trackNightmare ? ' nightmare' : ''}">
+          ${
+            v.trackMap
+              ? `<svg viewBox="0 0 220 120" class="tp-map"><path d="${v.trackMap.d}" class="tp-road"/><path d="${v.trackMap.d}" class="tp-line"/><circle cx="${v.trackMap.sx.toFixed(1)}" cy="${v.trackMap.sy.toFixed(1)}" r="4" class="tp-start"/></svg>`
+              : '<div class="tp-random">🎲</div>'
+          }
+          <small>${v.trackInfo}</small>
+        </div>
         <div class="settings">${ctl('Track', v.trackName, 'track')}${ctl('Laps', v.laps, 'laps')}${botsCtl}</div>
         ${
           v.isHost

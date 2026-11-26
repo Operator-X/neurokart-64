@@ -242,6 +242,17 @@ const slotName = (slot: number) => (slot === 0 ? 'HOST' : `P${slot + 1}`);
 function trackLabel(id: string): string {
   return id === 'random' ? '🎲 Random' : trackById(id).name;
 }
+/** Lobby minimaps, computed once per circuit. */
+const minimapCache = new Map<string, { d: string; sx: number; sy: number }>();
+function minimapFor(id: string): { d: string; sx: number; sy: number } | null {
+  if (id === 'random') return null;
+  let m = minimapCache.get(id);
+  if (!m) {
+    m = minimapPath(id === track.def.id ? track : new SplineTrack(600, trackById(id)));
+    minimapCache.set(id, m);
+  }
+  return m;
+}
 function hostLobbyPlayers(): LobbyPlayer[] {
   return net.humanSlots.map((slot) => ({ slot, name: slotName(slot) }));
 }
@@ -262,6 +273,12 @@ function mpView(): MPView {
     players,
     maxPlayers: MAX_PLAYERS,
     trackName: trackLabel(settings.track),
+    trackMap: minimapFor(settings.track),
+    trackInfo:
+      settings.track === 'random'
+        ? 'Rolled when the host starts the race'
+        : `${['', 'EASY', 'MEDIUM', 'HARD', 'NIGHTMARE'][trackById(settings.track).difficulty]} · ${trackById(settings.track).tagline}`,
+    trackNightmare: settings.track !== 'random' && trackById(settings.track).walls === false,
     laps: settings.laps === 0 ? '🎲 Random' : String(settings.laps),
     bots: settings.bots,
     botNames: BOT_NAMES,
