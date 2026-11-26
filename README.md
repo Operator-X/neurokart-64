@@ -1,4 +1,4 @@
-# NeuroKart 64
+# Afterglow
 
 A browser kart racer in which you race against neural-network AI rivals that you can **see think**. Built with Three.js and TypeScript, with zero external assets: the track, textures, karts and effects are all procedural.
 

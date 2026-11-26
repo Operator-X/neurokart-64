@@ -132,7 +132,7 @@ export class MainMenu {
     this.root.innerHTML = `
       <div class="menu-left">
         <p class="eyebrow">Physics × Neuroevolution</p>
-        <h1 class="logo">NEURO<br/>KART <span>64</span></h1>
+        <h1 class="logo">AFTER<br/><span>GLOW</span></h1>
         <p class="tag">Race neural networks that taught themselves to drive, and watch them think.</p>
         <ul class="menu-list">${ITEMS.map(
           (it, i) =>

@@ -587,7 +587,7 @@ function techHTML(): string {
   <div class="modal-card">
     <button class="close" aria-label="Close">×</button>
     <p class="eyebrow">Tech architecture</p>
-    <h2>How NeuroKart works</h2>
+    <h2>How Afterglow works</h2>
 
     <div class="cols">
       <article>

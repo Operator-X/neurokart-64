@@ -221,7 +221,7 @@ export class TrackInspector {
     const p = this.proj;
     const outside = Math.abs(p.lateral) > p.halfWidth + TRACK_CURB_WIDTH;
     this.overlay.innerHTML = `
-      <h1>NEUROKART 64 <span>· Track Inspector</span></h1>
+      <h1>AFTERGLOW <span>· Track Inspector</span></h1>
       <div class="grid">
         <span>FPS</span><b>${this.fps.toFixed(0)}</b>
         <span>Camera</span><b>${this.mode === 'orbit' ? 'Orbit' : `Flyover ${this.flySpeed} m/s`}</b>

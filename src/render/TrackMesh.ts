@@ -321,7 +321,7 @@ function buildStartFinish(track: SplineTrack): THREE.Group {
   }
 
   // Banner beam
-  const bannerTex = makeBannerTexture('NEUROKART 64');
+  const bannerTex = makeBannerTexture('AFTERGLOW');
   const bannerMat = new THREE.MeshStandardMaterial({
     map: bannerTex,
     emissiveMap: bannerTex,

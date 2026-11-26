@@ -1,0 +1,320 @@
+\documentclass[11pt]{article}
+
+\usepackage[a4paper,margin=2.3cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{enumitem}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,calc}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usepackage[hidelinks]{hyperref}
+\usepackage{caption}
+\captionsetup{font=small,labelfont=bf}
+
+\definecolor{neonpink}{HTML}{FF2BD6}
+\definecolor{neoncyan}{HTML}{00B8D4}
+\definecolor{ink}{HTML}{1B1D2A}
+\definecolor{quiet}{HTML}{6B6F8E}
+
+\setlist{itemsep=2pt,topsep=4pt}
+\newcommand{\vmax}{v_{\max}}
+\newcommand{\clamp}{\operatorname{clamp}}
+
+\title{\textbf{Afterglow}\\[4pt]
+\large Neuroevolved, Explainable Racing Agents in a\\ First-Principles Browser Kart Racer}
+\author{[Your Name]\\[2pt]\small Live: \url{https://neurokart-64.vercel.app} \quad Code: \url{https://github.com/Operator-X/neurokart-64}}
+\date{26 November 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+\emph{Afterglow} is a kart racer that runs entirely in the browser, in which the player races against neural-network agents that learned to drive by neuroevolution and whose perception and decisions are visualised live. Every component is built from scratch with zero external assets: a deterministic hop-drift vehicle model, banked spline tracks with $O(1)$ projection, a 113-weight multilayer perceptron driven by lidar-style sensors, a genetic algorithm that runs both offline and live in the page, peer-to-peer multiplayer, and procedural audio. Without any instruction to do so, the agents discovered drift mini-turbos, cutting lap time from 28.2\,s for a hand-written baseline to 23.6\,s. Trained on a single circuit, they lap two unseen circuits zero-shot. We also report what did not work: an optimiser that found an exploit (``snaking''), an overfitted specialist, and a drift model that playtesters could not control, and how each was diagnosed and fixed with measurements.
+\end{abstract}
+
+% =========================================================================
+\section{Motivation}
+
+This project began with \emph{Mario Kart 64}. What drew me in was not only the game but the community around it. Speedrunners and tool-assisted speedrunners (TASers) treat a kart racer as a precise physical system: they find frame-perfect lines, exploit the drift and mini-turbo mechanics, and push the game far beyond what its designers imagined. I also loved the aesthetic of \emph{Rainbow Road}: a neon ribbon suspended in a starfield with nothing underneath. This game's look, a ``Neon Rainbow'' synthwave void, is an homage to it, built entirely from original procedural art. Its name, \emph{Afterglow}, comes from the light trail a mini-turbo leaves behind.
+
+Watching TAS runs raised a natural question: \emph{could a learning agent discover these techniques by itself?} That is the core of this game. Its rivals are reinforcement-learning-style agents, trained by neuroevolution against the same physics the player drives, and the game lets you see exactly what they perceive and decide. Multiplayer came from a simpler wish: I wanted to show the game off and race it with my friends.
+
+I find building a game uniquely interesting because it forces many disciplines into one package that has to \emph{feel} right in real time:
+\begin{itemize}
+  \item \textbf{Physics}: a vehicle model that is stable, deterministic and fun.
+  \item \textbf{AI agents}: perception, policy networks and training.
+  \item \textbf{Fine-tuning}: of physics constants and of neural policies, driven by playtesting.
+  \item \textbf{Networking}: real-time synchronisation between browsers.
+  \item \textbf{Controls}: how input maps to motion, which decides whether a mechanic is learnable.
+  \item \textbf{Art design}: geometry, materials, lighting and post-processing, all procedural.
+  \item \textbf{Sound design}: synthesised engine, tyres, boosts and interface sounds.
+  \item \textbf{UI}: menus, telemetry, a tutorial and an explainability overlay.
+\end{itemize}
+The rest of this paper moves from the system as a player sees it to the mathematics underneath, and closes with what worked and what did not.
+
+% =========================================================================
+\section{The game at a glance}
+
+The player races three neural rivals (\textsc{Axon}, \textsc{Synapse}, \textsc{Dendrite}) on four circuits (Table~\ref{tab:tracks}). Holding the hop button while steering starts a drift. Holding the drift charges a \emph{mini-turbo} that fires on release: orange after 0.65\,s, \textsc{Ultra} after 1.35\,s. An 8-step interactive tutorial teaches this in a blank ``Training Ground'' world, checking the player's real driving and explaining failed attempts (``released too early: wait for orange''). A telemetry panel shows the focused rival's lidar rays and live network activations. \emph{Watch AI Learn} runs neuroevolution live in the page, and \emph{1v1 Online} connects two browsers peer-to-peer through a shareable room link.
+
+\begin{table}[h]
+\centering\small
+\begin{tabularx}{\linewidth}{l c c c X}
+\toprule
+Circuit & Length & Half-width & Walls & Character \\
+\midrule
+Neon Rainbow Circuit & 916\,m & 10\,m & yes & climbing sweeper, infield esses, 20.5\,m hairpin \\
+Synapse Speedway & 1171\,m & 10\,m & yes & easy: long straights, banked sweeper, chicane \\
+Cortex Canyon & 988\,m & 10\,m & yes & hard: summit hairpin, switchbacks, 17\,m plunge \\
+Void Spiral & 1753\,m & 7\,m & \textbf{no} & nightmare: 39\,m climb, 16\,m hairpins; leave the road and you fall \\
+\bottomrule
+\end{tabularx}
+\caption{The four circuits. Every layout is checked automatically for minimum corner radius, clearance between road sections, bank transitions and gradient.}
+\label{tab:tracks}
+\end{table}
+
+% =========================================================================
+\section{System architecture}
+
+The core (track maths, physics, agents, race rules) contains no browser code and is fully deterministic at a fixed $\Delta t = 1/60$\,s. The identical TypeScript therefore runs in the browser, in a headless test suite and in the offline trainer (Fig.~\ref{fig:arch}). Rendering uses Three.js with physically based materials, bloom and ACES tone mapping. Networking uses WebRTC data channels via PeerJS, loaded only when multiplayer is opened.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[
+  font=\small,
+  box/.style={draw=quiet, rounded corners=3pt, minimum height=9mm, minimum width=26mm, align=center, fill=white},
+  core/.style={box, draw=neoncyan, line width=0.9pt, fill=neoncyan!8},
+  arr/.style={-{Stealth[length=2.2mm]}, quiet, line width=0.6pt},
+  node distance=6mm and 7mm]
+  \node[core] (track) {Track model\\\scriptsize spline, frames, $O(1)$ projection};
+  \node[core, right=of track] (phys) {Kart physics\\\scriptsize fixed 60\,Hz step};
+  \node[core, right=of phys] (agent) {Neural agent\\\scriptsize sensors + MLP};
+  \node[core, below=of phys] (race) {Race rules\\\scriptsize grid, laps, collisions};
+  \node[draw=neoncyan, dashed, rounded corners=5pt, inner sep=6pt, fit=(track)(phys)(agent)(race), label={[quiet]above:\scriptsize deterministic core (no DOM)}] (corebox) {};
+  \node[box, below=13mm of race, xshift=-46mm] (web) {Browser\\\scriptsize render, UI, audio};
+  \node[box, below=13mm of race] (tests) {Headless tests\\\scriptsize \texttt{npm test}};
+  \node[box, below=13mm of race, xshift=46mm] (train) {Offline trainer\\\scriptsize genetic algorithm};
+  \node[box, left=of web] (net) {Multiplayer\\\scriptsize WebRTC, 25\,Hz};
+  \draw[arr] (track) -- (phys);
+  \draw[arr] (agent) -- (phys);
+  \draw[arr] (phys) -- (race);
+  \draw[arr] (corebox.south) ++(-46mm,0) -- (web);
+  \draw[arr] (corebox.south) -- (tests);
+  \draw[arr] (corebox.south) ++(46mm,0) -- (train);
+  \draw[arr] (net) -- (web);
+\end{tikzpicture}
+\caption{One deterministic core, three consumers. A policy trained headlessly behaves identically in the browser.}
+\label{fig:arch}
+\end{figure}
+
+% =========================================================================
+\section{Track geometry}
+
+\paragraph{Spline and smoothing.} Each circuit is a closed loop of 14 to 36 control points. A centripetal Catmull-Rom spline through them is resampled to 160 points and smoothed with Taubin's $\lambda|\mu$ filter, which removes curvature spikes without shrinking the loop:
+\begin{equation}
+  p_i \leftarrow p_i + \lambda\,\Delta p_i, \qquad p_i \leftarrow p_i + \mu\,\Delta p_i, \qquad \Delta p_i = \tfrac12(p_{i-1}+p_{i+1}) - p_i,
+\end{equation}
+with $\lambda = 0.5$, $\mu = -0.53$ and 40 iterations. The result is rebuilt as a spline and sampled into $N$ uniform arc-length frames ($N = \max(600, \lceil L/1.97\,\mathrm{m}\rceil)$, so spacing stays below 2\,m on long tracks).
+
+\paragraph{Frames, banking and width.} At each sample we store position $\mathbf p$, unit tangent $\mathbf t$, signed curvature $\kappa$ (positive for right turns) and a banked frame. The road banks into corners and widens in tight ones:
+\begin{equation}
+  \beta = -\clamp(6\kappa,\,-0.23,\,0.23)\ \mathrm{rad}, \qquad w = w_0 + \min(2,\ 80|\kappa|)\ \mathrm{m},
+\end{equation}
+where the right vector $\mathbf r$ is $\mathbf t \times \hat{\mathbf y}$ rotated by $\beta$ about $\mathbf t$, and the up vector is $\mathbf u = \mathbf r \times \mathbf t$.
+
+\paragraph{$O(1)$ projection.} Every kart projects onto the centre line every step. Instead of searching all $N$ samples, we search a window of $\pm10$ samples around last step's index and refine on the segment. A 16\,m spatial hash grid is the fallback after respawns. A test checks 5{,}000 random points against brute force: all 5{,}000 agree, with a maximum lateral error of 0.05\,m.
+
+% =========================================================================
+\section{Vehicle dynamics}
+
+\paragraph{Drive frame.} With heading $\psi$, the planar velocity $\mathbf v$ is split into forward and lateral components,
+\begin{equation}
+  v_f = \mathbf v\cdot(\cos\psi,\sin\psi), \qquad v_\ell = \mathbf v\cdot(-\sin\psi,\cos\psi).
+\end{equation}
+Throttle accelerates $v_f$ with a soft limit, $\dot v_f = a\,(1 - (v_f/\vmax)^2)$ with $a = 17\,\mathrm{m/s^2}$ and $\vmax = 31$\,m/s. Gravity along the slope adds $-0.6\,g\,t_y$. Tyre grip damps sideways motion, $v_\ell \leftarrow v_\ell\, e^{-k\Delta t}$ with $k = 9\,\mathrm{s^{-1}}$.
+
+\paragraph{Steering.} The yaw rate scales with a speed factor that vanishes at standstill and softens at top speed:
+\begin{equation}
+  \dot\psi = s\,\omega_{\max}\,f(v_f), \qquad f(v) = \clamp\!\left(\tfrac{v}{6},0,1\right)\left(1 - 0.35\,\clamp\!\left(\tfrac{v}{\vmax},0,1.3\right)\right),
+\end{equation}
+with steering input $s \in [-1,1]$ and $\omega_{\max} = 2.25$\,rad/s.
+
+\paragraph{Hop and drift.} A hop sets $v_y = 5.5$\,m/s against $g = 22\,\mathrm{m/s^2}$, giving about 0.5\,s of air. Landing with the button held, $|s| > 0.3$ and $v_f > 0.45\,\vmax$ locks a drift in direction $d = \operatorname{sign}(s)$. While drifting, steering changes how tight the arc is rather than its direction:
+\begin{equation}
+  \dot\psi = d\,\omega_{\max} f(v_f)\,(0.55 + 0.45\,\sigma), \qquad \sigma = \clamp(s\,d,-1,1).
+  \label{eq:drift}
+\end{equation}
+At top speed this gives a turn radius of 212\,m counter-steering ($\sigma=-1$), 39\,m neutral and 21\,m steering in. The visible chassis is rotated up to $22^\circ$ away from the drive heading, separating how the drift looks from where it goes.
+
+\paragraph{Mini-turbo.} A drift accumulates charge $c$ at a rate that rewards active steering:
+\begin{equation}
+  \dot c = 1 + 0.3\,|\sigma|, \qquad
+  \text{stage} = \begin{cases} \text{orange}, & c \ge 0.65\,\mathrm{s} \\ \textsc{ultra}, & c \ge 1.35\,\mathrm{s}\end{cases}
+\end{equation}
+Releasing fires a boost that raises the speed cap by 25\% for 1.1\,s (orange) or 40\% for 1.6\,s (\textsc{Ultra}).
+
+\paragraph{Barriers and the void.} If the lateral offset exceeds $w + w_{\text{curb}} - r$, the kart is pushed back inside and its outward velocity is reflected with restitution $e = 0.45$, $\mathbf v \leftarrow \mathbf v - (1+e)(\mathbf v\cdot\hat{\mathbf n})\hat{\mathbf n}$, followed by scrape friction. On wall-less Void Spiral, crossing the edge starts a ballistic fall instead. After 1.1\,s the kart respawns at the last point where it was safely on the road, with zero speed, costing about 2\,s.
+
+% =========================================================================
+\section{Neural agents}
+
+\paragraph{Perception.} Each agent observes seven numbers. Five rays at $-60^\circ, -25^\circ, 0^\circ, +25^\circ, +60^\circ$ are marched in 2.5\,m steps through track space until they cross the road edge, and the exact crossing is linearly interpolated. Distances are normalised by the 50\,m range. The remaining inputs are normalised forward speed and yaw rate:
+\begin{equation}
+  \mathbf x = \Big(\tfrac{d_1}{50},\dots,\tfrac{d_5}{50},\ \tfrac{v_f}{\vmax},\ \tfrac{\dot\psi}{\omega_{\max}}\Big) \in \mathbb R^7 .
+\end{equation}
+Nothing in $\mathbf x$ identifies the track or the kart's position on it. This turns out to be what makes the policy transfer to new tracks (Section~\ref{sec:results}).
+
+\paragraph{Policy.} A $7 \to 10 \to 3$ perceptron with $\tanh$ activations, 113 parameters in all:
+\begin{equation}
+  \mathbf h = \tanh(W_1\mathbf x + \mathbf b_1), \qquad \mathbf y = \tanh(W_2\mathbf h + \mathbf b_2),
+\end{equation}
+decoded as steer $= y_1$, throttle $= (y_2+1)/2$ (a light brake below 0.08 at speed) and drift button $= [\,y_3 > 0\,]$. The network is small enough to draw live on screen: the overlay colours each weight by sign and each neuron by its activation, every frame.
+
+% =========================================================================
+\section{Neuroevolution}
+
+The policy is trained without gradients by a genetic algorithm (Algorithm~\ref{alg:ga}) using the headless physics. One episode places the agent on the grid and runs until it finishes the target laps, stalls (less than 6\,m of progress in 2\,s), falls, or runs out of time $T$. The fitness is
+\begin{equation}
+  F = m \;+\; 40\,(T - t)\,\mathbf{1}[\text{finished}] \;+\; 12B \;-\; 10H \;-\; 50\,\mathbf{1}[\text{stalled}] \;-\; 120\,\mathbf{1}[\text{fell}],
+\end{equation}
+where $m$ is metres of progress, $B$ the number of mini-turbos and $H$ the number of wall impacts above 1.5\,m/s. The shipped policy used a population of 150, 6 elites, tournaments of 4 and 200 generations. A champion ships only if it completes the full race distance from all four grid slots.
+
+\begin{algorithm}[h]
+\caption{Genetic algorithm over flat weight vectors $\theta \in \mathbb R^{113}$}
+\label{alg:ga}
+\small
+\begin{algorithmic}[1]
+\State $P \gets \{\theta_1,\dots,\theta_n\}$, Xavier-initialised (or mutated copies of a seed policy)
+\For{generation $= 1,\dots,G$}
+  \State evaluate $F(\theta_i)$ over grid slots (and tracks); sort $P$ by fitness
+  \State $P' \gets$ top-$k$ elites, copied unchanged
+  \While{$|P'| < n$}
+    \State $a \gets$ tournament winner; with probability 0.7, uniform crossover with a second winner
+    \State Gaussian mutation: each weight $+\,\mathcal N(0,\sigma^2)$ with probability $p$ \Comment{10\%: $3p$, $2\sigma$}
+    \State $P' \gets P' \cup \{a\}$
+  \EndWhile
+  \State $P \gets P'$
+\EndFor
+\State \Return best $\theta$, only if it passes verification from every grid slot
+\end{algorithmic}
+\end{algorithm}
+
+\paragraph{Live learning.} \emph{Watch AI Learn} runs the same algorithm in the page at up to $40\times$ real time: 20 ghost karts per generation, 4 elites, $p = 0.15$, $\sigma = 0.35$, starting from random weights. A CPU budget of 10\,ms per frame keeps rendering smooth. Figure~\ref{fig:curve} shows the population going from crashing to lapping in about 10 generations.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  width=0.82\linewidth, height=5.4cm,
+  xlabel={Generation}, ylabel={Fitness},
+  xmin=1, xmax=30, ymin=0,
+  grid=major, grid style={draw=gray!20},
+  legend style={font=\small, draw=none, fill=none, at={(0.98,0.04)}, anchor=south east},
+  tick label style={font=\small}, label style={font=\small},
+  every axis plot/.append style={line width=1pt}]
+  \addplot[neoncyan!60, thin, forget plot] table[x=gen,y=best1] {learning_curve.dat};
+  \addplot[neoncyan!60, thin, forget plot] table[x=gen,y=best2] {learning_curve.dat};
+  \addplot[neoncyan!60, thin, forget plot] table[x=gen,y=best3] {learning_curve.dat};
+  \addplot[neonpink, line width=1.6pt] table[x=gen,y=bestavg] {learning_curve.dat};
+  \addlegendentry{best (mean of 3 seeds)}
+  \addplot[quiet, dashed] table[x=gen,y=meanavg] {learning_curve.dat};
+  \addlegendentry{population mean}
+\end{axis}
+\end{tikzpicture}
+\caption{Live neuroevolution from random weights on Neon Rainbow (population 20). Thin lines are individual seeds. Best fitness doubles from 1053 to 2151 in 30 generations, and by then 11 of 20 ghosts finish both laps on average.}
+\label{fig:curve}
+\end{figure}
+
+% =========================================================================
+\section{Multiplayer}
+
+Two browsers connect peer-to-peer through a WebRTC data channel. The host registers a short room code on a public signalling broker and shares \texttt{?room=CODE}. Each client is authoritative for its own kart and sends a 20-number snapshot 25 times a second. The receiver renders the rival $\delta = 100$\,ms in the past, interpolating between the two snapshots $(t_a, \mathbf s_a)$ and $(t_b, \mathbf s_b)$ that bracket that instant:
+\begin{equation}
+  \mathbf s(t - \delta) = \mathbf s_a + \frac{(t-\delta) - t_a}{t_b - t_a}\,(\mathbf s_b - \mathbf s_a),
+\end{equation}
+with shortest-arc interpolation for heading, and extrapolation along velocity for at most 120\,ms when packets stop. Every race carries an id so that stale snapshots cannot register a finish. Placings are decided by reported finish time rather than arrival order. A 1\,Hz heartbeat with an 8\,s timeout, plus a goodbye message on page close, detects a departed rival in under a second (WebRTC alone took more than 10\,s).
+
+% =========================================================================
+\section{Art, sound and interface}
+
+All visuals are generated at load time. The road is a ribbon mesh with vertex rainbow colours and a shader-injected pulsing emissive term. Curbs, glowing barriers and the start gantry use canvas-drawn textures. The world has a starfield, a shader horizon grid and a striped synthwave sun. Sparks and drift flames are a custom point-sprite system, and UnrealBloom post-processing makes the neon glow. Audio is synthesised with Web Audio: detuned saw oscillators through a resonant low-pass for the engine (pitch follows speed with soft ``gears''), band-passed noise for tyre screech, sine arpeggios for charge stages, filter-swept noise for boosts, and a falling whistle for the void. The main menu sits over a live race filmed by a cinematic camera that cuts between chase, trackside, orbit and aerial shots.
+
+% =========================================================================
+\section{Results: what worked}
+\label{sec:results}
+
+\paragraph{Emergent drifting.} Nothing in the fitness function mentions technique; it only rewards progress, finishing and boosts. The agents nonetheless learned to hop into corners, hold drifts to charge and release mini-turbos, about 4.7 per lap. This cut the lap from 28.2\,s (a hand-written pure-pursuit controller) to 23.6\,s.
+
+\paragraph{Zero-shot generalisation.} The policy trained only on Neon Rainbow laps both unseen walled circuits cleanly (Table~\ref{tab:gen}). Because the observation is egocentric (distances, speed, yaw rate), a corner on a new track looks like corners it has already seen.
+
+\begin{table}[h]
+\centering\small
+\begin{tabular}{l c c c c}
+\toprule
+Circuit & Seen in training & Best lap & Wall hits / race & Mini-turbos / lap \\
+\midrule
+Neon Rainbow & yes & 23.6\,s & 0 & 4.7 \\
+Synapse Speedway & no & 35.5\,s & 0 & 0 \\
+Cortex Canyon & no & 26.1\,s & 0--3 & 4 \\
+Void Spiral (specialist) & fine-tuned & 44.6\,s & 0 falls & 14 \\
+\bottomrule
+\end{tabular}
+\caption{One 113-weight policy across circuits. On Speedway it never drifts: its corners are gentle enough that drifting does not pay.}
+\label{tab:gen}
+\end{table}
+
+\paragraph{Learning caution.} On wall-less Void Spiral the generalist fell off once or twice a race, having learned in a world where walls bounce you back. A specialist fine-tuned with the $-120$ fall penalty, starting from the generalist, completes the race with zero falls from every grid slot.
+
+% =========================================================================
+\section{What did not work, and what we learned}
+
+\paragraph{1. A drift nobody could control.} Playtesting reported that the \textsc{Ultra} boost felt impossible. A headless probe that drives drifts from 60 points around the track confirmed it (Table~\ref{tab:drift}). The neutral drift arc (24\,m) was tighter than most corners (30--60\,m), so drifts hit the wall, which cancels them, before charging. Widening the arc (Eq.~\ref{eq:drift}) and shortening the charge times more than doubled the success rate. The agents adapted without retraining and got about 0.5\,s per lap faster.
+
+\begin{table}[h]
+\centering\small
+\begin{tabular}{l c c}
+\toprule
+Measure & Before & After \\
+\midrule
+Drift radius: counter / neutral / into & 53 / 24 / 15\,m & 212 / 39 / 21\,m \\
+Charge time: orange / \textsc{Ultra} & 0.9 / 1.8\,s & 0.65 / 1.35\,s \\
+Drifts reaching \textsc{Ultra} & 27\% & 62\% \\
+Drifts ending in a hard wall hit & 87\% & 63\% \\
+\bottomrule
+\end{tabular}
+\caption{Drift retune, measured over 60 scripted drifts per configuration.}
+\label{tab:drift}
+\end{table}
+
+\paragraph{2. The optimiser found an exploit.} Fine-tuning one policy across all circuits made it faster, but by chaining micro-drifts down the straights: about 22 mini-turbos a lap on Speedway, versus 4.7 for the shipped policy. This is ``snaking'', the same technique kart-racing speedrunners are known for, which closes the loop with this project's inspiration. It made the rivals unbeatable for humans and messier on Canyon (up to 9 wall hits), so it was rejected. Reward that pays for boosts without a cost for straight-line drifting invites this behaviour; a minimum-arc condition or a per-boost cost would remove it.
+
+\paragraph{3. An overfitted specialist.} The first Void Spiral specialist, trained from grid slots 0 and 3 only, passed from two slots and fell from the other two. Retraining from all four slots fixed it. Verification from every starting position was what caught it.
+
+\paragraph{4. Smaller lessons.}
+\begin{itemize}
+  \item \textbf{Camera at 10$\times$ speed:} a spring chase camera could not keep up with ghosts in live learning. A rigid camera with a smoothed heading replaced it.
+  \item \textbf{Smoothing and density:} densifying the spline before smoothing made Taubin filtering local, and hairpins sharpened from 16.3\,m to 8.5\,m. Smoothing at a fixed density and sampling more frames afterwards solved it.
+  \item \textbf{Track geometry:} early layouts had cusps (7.8\,m radius) and a twist metric that measured heading instead of roll. Automated geometry validation now gates every track.
+  \item \textbf{Fine-tuning tooling:} the seed-loading code matched the first bracket in the weights file, an empty \texttt{number[]}, and would have started from nothing. It is fixed and now covered by verification.
+\end{itemize}
+
+% =========================================================================
+\section{Limitations and future work}
+
+The game needs a keyboard and WebGL; touch controls are future work. Multiplayer is 1v1. The next step is rooms of up to four players, with host-selected track, laps and bot fill, where the host simulates the bots and relays all karts. Restrictive networks that block direct WebRTC would need a TURN relay. On the learning side, an anti-snaking term would allow a faster multi-track generalist. Recurrent policies or curriculum training on procedurally generated tracks could push generalisation further.
+
+\section{Conclusion}
+
+\emph{Afterglow} started from a love of \emph{Mario Kart 64}, its speedrunning community and Rainbow Road, and from the question of whether an agent could find those techniques by itself. A 113-weight network trained by evolution did: it learned to drift, transferred to unseen tracks, learned caution on a track without walls, and, left unchecked, rediscovered snaking. Building it meant combining physics, learning, networking, art, sound and interface design into one package that runs in a browser tab, and that combination is exactly what makes games worth building.
+
+\end{document}
